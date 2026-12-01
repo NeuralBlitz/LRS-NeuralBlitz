@@ -149,25 +149,59 @@ class SQLiteAuditTests(unittest.IsolatedAsyncioTestCase):
             self.verified()
 
     async def test_existing_db_is_labeled_import_without_fake_history(self):
+        # Synthesize a true pre-audit SQLite store with no ledger and the
+        # default schema marker, not an artificially deleted installed log.
+        legacy = str(Path(self.temp.name) / "legacy.sqlite")
         created = await self.store.create()
         sid, token = created["session_id"], created["session_token"]
-        await self.store.execute(
-            sid, token, "/local.set --name=x --value=12", 0, self.status
-        )
-        with sqlite3.connect(self.db) as db:
-            db.execute("DROP TABLE reference_audit")
-        # Simulates a pre-upgrade session DB: initial snapshot is labeled
-        # import_existing instead of pretending create/execute were seen.
-        restored = SQLiteSessionStore(self.db, clock=lambda: self.now)
-        events = self.journal()
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0][2], "import_existing")
-        self.assertEqual(events[0][3], 1)
-        self.assertEqual(events[0][4], 0)
+        with sqlite3.connect(legacy) as db:
+            db.execute("""
+                CREATE TABLE reference_sessions (
+                  session_id TEXT PRIMARY KEY,
+                  secret_digest BLOB NOT NULL CHECK(length(secret_digest) = 32),
+                  expires_at REAL NOT NULL,
+                  version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
+                  registers_json TEXT NOT NULL
+                )
+            """)
+            db.execute(
+                """INSERT INTO reference_sessions
+                   (session_id, secret_digest, expires_at, version, registers_json)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (sid, hashlib.sha256(token.encode()).digest(),
+                 self.now + 120, 1, '{"x":12}'),
+            )
+        restored = SQLiteSessionStore(legacy, clock=lambda: self.now)
+        with sqlite3.connect(legacy) as db:
+            events = db.execute(
+                "SELECT action, version, timestamp_ms FROM reference_audit"
+            ).fetchall()
+            summary = verify_audit(db)
+            marker = db.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(events, [("import_existing", 1, 0)])
+        self.assertEqual(summary["events"], 1)
+        self.assertEqual(marker, 1)
         self.assertEqual(
             (await restored.inspect(sid, token))["registers"], {"x": 12}
         )
-        self.assertEqual(self.verified()["events"], 1)
+
+    async def test_missing_previously_installed_audit_fails_startup(self):
+        created = await self.store.create()
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+            db.execute("DROP TABLE reference_audit")
+        with self.assertRaisesRegex(
+            AuditIntegrityError, "Previously initialized audit table missing"
+        ):
+            SQLiteSessionStore(self.db, clock=lambda: self.now)
+        self.assertEqual(len(created["session_token"]), 43)
+
+    async def test_tampered_audit_fails_startup(self):
+        await self.store.create()
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE reference_audit SET action='revoke' WHERE seq=1")
+        with self.assertRaises(AuditIntegrityError):
+            SQLiteSessionStore(self.db, clock=lambda: self.now)
 
     async def test_separate_process_writers_produce_one_execute_event(self):
         created = await self.store.create()
