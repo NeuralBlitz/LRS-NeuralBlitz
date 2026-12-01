@@ -6,9 +6,10 @@ It never boots an agent, runs arbitrary code, reads client file paths or
 offers debugger operations. Discovery advertises only tested methods.
 """
 
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from gateway.security import GatewayAuthMiddleware
+from gateway.nbos_sessions import SessionFault, SessionStore
 from gateway.nbcl_subset import (
     SUPPORTED_COMMANDS, MAX_LOCAL_REGISTERS, SubsetSyntaxError,
     parse_instruction, run_instruction, run_program,
@@ -19,11 +20,16 @@ app = FastAPI(
     version="0.1.0",
 )
 app.add_middleware(GatewayAuthMiddleware)
+app.state.session_store = SessionStore()
 
 REFERENCE_OPERATIONS = (
     "GET /status",
     "POST /introspect",
     "POST /execute",
+    "POST /sessions",
+    "GET /sessions/*",
+    "POST /sessions/*/execute",
+    "DELETE /sessions/*",
 )
 REFERENCE_COMMANDS = SUPPORTED_COMMANDS
 
@@ -51,7 +57,8 @@ async def reference_home():
         "<title>NBOS read-only reference</title></head><body>"
         "<h1>Pre-production research prototype: read-only NBOS reference</h1>"
         "<p>No agent boot, arbitrary NBCL execution, file access or debugger."
-        " Only pure commands and bounded programs with request-local registers are implemented.</p>"
+        " Only finite, pure commands, bounded inline programs and optional "
+        "expiring in-memory reference sessions are implemented.</p>"
         "</body></html>"
     )
 
@@ -69,6 +76,14 @@ async def reference_capabilities():
         "subset_interpreter_available": True,
         "local_state_scope": "single_inline_program",
         "max_local_registers": MAX_LOCAL_REGISTERS,
+        "reference_sessions": {
+            "available": True,
+            "storage": "process_memory_only",
+            "session_secret_required": True,
+            "ttl_seconds_max": 900,
+            "max_active": 32,
+            "concurrency": "serialized_with_expected_version",
+        },
         "supported_commands": list(REFERENCE_COMMANDS),
         "execution_engine_available": False,
         "agent_boot_available": False,
@@ -126,6 +141,94 @@ async def execute_read_only_command(payload: dict):
                 "error": {"message": str(exc)},
             },
         )
+
+
+def _session_token(request: Request) -> str:
+    """Read exactly one session-secret header; never accept it in URL or JSON."""
+    tokens = [
+        value for name, value in request.scope.get("headers", [])
+        if name.lower() == b"x-nbos-session-token"
+    ]
+    if len(tokens) != 1:
+        return ""
+    try:
+        return tokens[0].decode("ascii")
+    except UnicodeDecodeError:
+        return ""
+
+
+def _session_failure(exc: SessionFault) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status,
+        headers={"Cache-Control": "no-store"},
+        content={"ok": False, "error": {"code": exc.code}},
+    )
+
+
+@app.post("/sessions")
+async def create_reference_session(payload: dict):
+    """Issue a separate short-lived session secret; bearer auth remains mandatory."""
+    if set(payload) not in (set(), {"ttl_seconds"}):
+        return _session_failure(SessionFault(422, "invalid_session_request"))
+    try:
+        record = await app.state.session_store.create(
+            payload.get("ttl_seconds", 900)
+        )
+        return JSONResponse(
+            status_code=201,
+            headers={"Cache-Control": "no-store"},
+            content=record,
+        )
+    except SessionFault as exc:
+        return _session_failure(exc)
+
+
+@app.get("/sessions/{session_id}")
+async def read_reference_session(session_id: str, request: Request):
+    try:
+        record = await app.state.session_store.inspect(
+            session_id, _session_token(request)
+        )
+        return JSONResponse(
+            headers={"Cache-Control": "no-store"}, content=record,
+        )
+    except SessionFault as exc:
+        return _session_failure(exc)
+
+
+@app.post("/sessions/{session_id}/execute")
+async def execute_reference_session(
+    session_id: str, request: Request, payload: dict
+):
+    if set(payload) != {"source", "expected_version"}:
+        return _session_failure(SessionFault(422, "invalid_session_execute_request"))
+    try:
+        record = await app.state.session_store.execute(
+            session_id, _session_token(request),
+            payload["source"], payload["expected_version"], reference_status,
+        )
+        return JSONResponse(
+            headers={"Cache-Control": "no-store"}, content=record,
+        )
+    except SessionFault as exc:
+        return _session_failure(exc)
+    except SubsetSyntaxError:
+        # Do not echo source contents or client-supplied register names.
+        return _session_failure(SessionFault(422, "invalid_subset_program"))
+
+
+@app.delete("/sessions/{session_id}")
+async def revoke_reference_session(session_id: str, request: Request):
+    try:
+        await app.state.session_store.revoke(
+            session_id, _session_token(request)
+        )
+        return Response(
+            status_code=204, headers={"Cache-Control": "no-store"},
+        )
+    except SessionFault as exc:
+        return _session_failure(exc)
+
 
 if __name__ == "__main__":
     import uvicorn
