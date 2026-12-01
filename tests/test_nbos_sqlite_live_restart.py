@@ -87,6 +87,10 @@ class SQLiteReferenceRestartSmoke(unittest.TestCase):
             caps.json()["reference_sessions"]["storage"],
             "sqlite_wal_local_disk",
         )
+        self.assertEqual(
+            caps.json()["reference_sessions"]["mutation_audit"],
+            "transactional_sqlite_sha256_chain_offline_only",
+        )
         created = self.client.post(
             self.url + "/sessions",
             headers=self._headers(), json={"ttl_seconds": 120},
