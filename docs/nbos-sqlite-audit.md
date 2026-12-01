@@ -76,7 +76,7 @@ An unkeyed SHA-256 chain in a local writable SQLite database is
 and recompute subsequent hashes, drop the final events, restore an older
 database snapshot, or delete the entire file. A trusted **externally
 retained head hash**, immutable checkpoints, host integrity measures and
-independent audit review are prerequisites for stronger evidence.
+independent audit review are prerequisites for stronger evidence. The optional [checkpoint handoff and read-only prefix verifier](nbos-audit-checkpoints.md) now provide a *manual* workflow for exporting and comparing a retained journal head. Independent custody, signing, ongoing monitoring and immutable storage are **not** provided by this repository.
 Even with such controls, these events do not establish real user
 identity, externally audited causality or execution of arbitrary NBCL.
 
@@ -95,6 +95,6 @@ bounded journal capacity and fail-closed rollback, migration baseline,
 detectable interior tampering, real separate-process concurrent
 writers, and the read-only verifier. Existing forced process-crash
 and real Uvicorn restart tests also verify **no phantom success events**
-and durable journal continuity. All of this remains limited to the
+and durable journal continuity. Additional tests verify [retained checkpoint](nbos-audit-checkpoints.md) comparison against a valid earlier snapshot, complete locally recomputed hash chain, later appends and consistent SQLite online backup restoration. All of this remains limited to the
 opt-in, single-host reference server; the root `main.py` gateway is
 still NBOS-incompatible.
