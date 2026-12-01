@@ -306,6 +306,9 @@ class ReferenceAdapterASGITests(unittest.IsolatedAsyncioTestCase):
         advertised = response.json()["operations"]
         for item in advertised:
             method, route = item.split(" ", 1)
+            # Discovery uses a path wildcard for session identifiers, while
+            # the actual FastAPI parameterized route uses {session_id}.
+            route = route.replace("/sessions/*", "/sessions/{session_id}")
             self.assertIn(route, paths)
             self.assertIn(method.lower(), paths[route])
         self.assertNotIn("/boot", paths)
