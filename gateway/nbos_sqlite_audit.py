@@ -60,17 +60,20 @@ def init_audit(connection: sqlite3.Connection) -> None:
     This migration does NOT infer or fabricate past events. Historical
     operations made before installing this table cannot be reconstructed.
     """
-    existed = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reference_audit'"
-    ).fetchone() is not None
-    schema_marker = connection.execute("PRAGMA user_version").fetchone()[0]
-    # This private SQLite file is owned by the reference-store schema.
-    # Once a ledger has been installed, its disappearance is corruption,
-    # not permission to silently fabricate another historical baseline.
-    if schema_marker >= 1 and not existed:
-        raise AuditIntegrityError("Previously initialized audit table missing")
+    # Lock *before* checking for an installed journal. Two independent
+    # Uvicorn workers starting against a pre-audit SQLite DB must not both
+    # decide the ledger is missing and duplicate the import baseline.
     connection.execute("BEGIN IMMEDIATE")
     try:
+        existed = connection.execute(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type='table' AND name='reference_audit'"
+        ).fetchone() is not None
+        schema_marker = connection.execute("PRAGMA user_version").fetchone()[0]
+        if schema_marker not in (0, 1):
+            raise AuditIntegrityError("Unsupported reference audit schema marker")
+        if schema_marker == 1 and not existed:
+            raise AuditIntegrityError("Previously initialized audit table missing")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS reference_audit (
