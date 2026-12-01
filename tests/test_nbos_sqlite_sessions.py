@@ -12,6 +12,7 @@ import unittest
 
 from gateway.nbcl_subset import SubsetSyntaxError
 from gateway.nbos_sessions import SessionFault
+from gateway.nbos_sqlite_audit import verify_audit
 from gateway.nbos_sqlite_sessions import SQLiteSessionStore
 
 
@@ -183,6 +184,16 @@ asyncio.run(store.execute(
         view = await fresh.inspect(sid, token)
         self.assertEqual(view["version"], 1)
         self.assertEqual(view["registers"], {"x": 7})
+        # The forced-exit writer cannot leave a phantom audit success event.
+        with sqlite3.connect(self.path) as connection:
+            journal = verify_audit(connection)
+            names = [
+                row[0] for row in connection.execute(
+                    "SELECT action FROM reference_audit ORDER BY seq"
+                )
+            ]
+        self.assertEqual(journal["events"], 2)
+        self.assertEqual(names, ["create", "execute"])
 
     async def test_database_capacity_is_global_across_instances(self):
         for _ in range(32):
