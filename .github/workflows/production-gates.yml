@@ -68,6 +68,10 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -r gateway/requirements-pinned.txt
           python -m pip check
+      - name: Install pinned optional Ed25519 offline checkpoint dependencies
+        run: |
+          python -m pip install --disable-pip-version-check -r gateway/requirements-checkpoint-signing.txt
+          python -m pip check
       - name: Check factual README contracts against tracked source
         run: python scripts/check_readme_contract.py
       - name: Require root file review on every source change
