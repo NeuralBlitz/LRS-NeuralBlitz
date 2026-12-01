@@ -1,0 +1,7 @@
+# Optional, isolated Ed25519 audit checkpoint signing dependency set.
+# CPython 3.11 / Linux CI. Versions pinned; no wheel-hash pinning yet.
+# Do not install in the main gateway unless offline checkpoint signing is needed.
+--only-binary=:all:
+cryptography==46.0.7
+cffi==2.0.0
+pycparser==2.23
