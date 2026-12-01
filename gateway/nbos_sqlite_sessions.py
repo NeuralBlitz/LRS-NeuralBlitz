@@ -25,6 +25,9 @@ from gateway.nbcl_subset import SubsetSyntaxError, run_program
 from gateway.nbos_sessions import (
     MAX_ACTIVE_SESSIONS, MAX_TTL_SECONDS, MIN_TTL_SECONDS, SessionFault,
 )
+from gateway.nbos_sqlite_audit import (
+    AuditCapacityError, append_audit, init_audit,
+)
 
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{24}", re.ASCII)
 
@@ -96,6 +99,9 @@ class SQLiteSessionStore:
                 ON reference_sessions(expires_at);
                 """
             )
+            # For databases created before this feature, import a labeled
+            # snapshot of extant sessions, not fabricated historical events.
+            init_audit(connection)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
@@ -107,6 +113,14 @@ class SQLiteSessionStore:
 
     @staticmethod
     def _prune(connection: sqlite3.Connection, now: float) -> None:
+        expired = connection.execute(
+            """SELECT session_id, version FROM reference_sessions
+               WHERE expires_at <= ? ORDER BY session_id""", (now,),
+        ).fetchall()
+        for identifier, version in expired:
+            append_audit(
+                connection, identifier, "expire", version, int(now * 1000),
+            )
         connection.execute(
             "DELETE FROM reference_sessions WHERE expires_at <= ?", (now,),
         )
@@ -148,6 +162,9 @@ class SQLiteSessionStore:
                 value = operation(connection)
                 connection.commit()
                 return value
+            except AuditCapacityError as exc:
+                connection.rollback()
+                raise SessionFault(507, "reference_audit_full") from exc
             except BaseException:
                 connection.rollback()
                 raise
@@ -179,6 +196,8 @@ class SQLiteSessionStore:
                     "{}",
                 ),
             )
+            # Ledger and durable session creation commit together.
+            append_audit(connection, identifier, "create", 0, int(now * 1000))
             return {
                 "session_id": identifier,
                 "session_token": secret,
@@ -237,6 +256,11 @@ class SQLiteSessionStore:
             ).rowcount
             if changed != 1:
                 raise SessionFault(409, "session_version_conflict")
+            # No source, register names/values or credentials enter the ledger.
+            append_audit(
+                connection, identifier, "execute", version + 1,
+                int(now * 1000),
+            )
             return {
                 **outcome,
                 "session_id": identifier,
@@ -247,11 +271,17 @@ class SQLiteSessionStore:
 
     def _revoke(self, identifier: str, secret: str):
         def revoke(connection):
-            self._prune(connection, self._clock())
-            self._authorized(connection, identifier, secret)
+            now = self._clock()
+            self._prune(connection, now)
+            _deadline, version, _registers = self._authorized(
+                connection, identifier, secret
+            )
             connection.execute(
                 "DELETE FROM reference_sessions WHERE session_id = ?",
                 (identifier,),
+            )
+            append_audit(
+                connection, identifier, "revoke", version, int(now * 1000),
             )
 
         self._run_transaction(revoke)
