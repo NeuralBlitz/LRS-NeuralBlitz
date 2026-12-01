@@ -117,7 +117,7 @@ test('read-only NBOS reference responds to actual Axios client without inventing
   try {
     await awaitReady(baseURL, child);
 
-    await t.test('versioned discovery reports only three read-only operations', async () => {
+    await t.test('versioned discovery reports supported bounded operations and session API', async () => {
       const response = await axios.get(baseURL + '/nbos/v1/capabilities', {
         headers: { Authorization: 'Bearer ' + token },
         timeout: 3000, proxy: false, maxRedirects: 0,
@@ -127,6 +127,8 @@ test('read-only NBOS reference responds to actual Axios client without inventing
       assert.equal(response.data.compatible, true);
       assert.deepEqual(response.data.operations, [
         'GET /status', 'POST /introspect', 'POST /execute',
+        'POST /sessions', 'GET /sessions/*',
+        'POST /sessions/*/execute', 'DELETE /sessions/*',
       ]);
       assert.equal(response.data.execution_engine_available, false);
       assert.equal(response.data.agent_boot_available, false);
