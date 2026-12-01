@@ -63,6 +63,12 @@ def init_audit(connection: sqlite3.Connection) -> None:
     existed = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reference_audit'"
     ).fetchone() is not None
+    schema_marker = connection.execute("PRAGMA user_version").fetchone()[0]
+    # This private SQLite file is owned by the reference-store schema.
+    # Once a ledger has been installed, its disappearance is corruption,
+    # not permission to silently fabricate another historical baseline.
+    if schema_marker >= 1 and not existed:
+        raise AuditIntegrityError("Previously initialized audit table missing")
     connection.execute("BEGIN IMMEDIATE")
     try:
         connection.execute(
@@ -86,6 +92,11 @@ def init_audit(connection: sqlite3.Connection) -> None:
                 append_audit(
                     connection, identifier, "import_existing", version, 0
                 )
+        # Detect broken interior rows and missing sequence links before
+        # the server starts accepting mutations. Unkeyed hashes still cannot
+        # detect a fully recomputed chain or untrusted local database admin.
+        verify_audit(connection)
+        connection.execute("PRAGMA user_version=1")
         connection.commit()
     except BaseException:
         connection.rollback()
