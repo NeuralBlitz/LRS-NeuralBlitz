@@ -182,6 +182,40 @@ class SQLiteCheckpointTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(OSError):
             verify_checkpoint(self.db, str(shadow))
 
+    async def test_consistent_online_backup_restores_at_trusted_checkpoint(self):
+        created = await self.store.create()
+        sid, token = created["session_id"], created["session_token"]
+        await self.store.execute(
+            sid, token, "/local.set --name=score --value=31",
+            0, self.status,
+        )
+        create_checkpoint(self.db, self.checkpoint)
+        restored_path = str(self.db_dir / "restored.sqlite")
+        # Use SQLite's online backup API, never a raw main-file copy
+        # that could omit in-flight WAL changes.
+        with sqlite3.connect(self.db) as source:
+            with sqlite3.connect(restored_path) as destination:
+                source.backup(destination)
+        os.chmod(restored_path, 0o600)
+        proof = verify_checkpoint(restored_path, self.checkpoint)
+        self.assertEqual(proof["checkpoint_events"], 2)
+        self.assertEqual(proof["current_events"], 2)
+        recovered = SQLiteSessionStore(
+            restored_path, clock=lambda: self.clock
+        )
+        inspected = await recovered.inspect(sid, token)
+        self.assertEqual(inspected["version"], 1)
+        self.assertEqual(inspected["registers"], {"score": 31})
+        resumed = await recovered.execute(
+            sid, token, "/local.add --name=score --value=2",
+            1, self.status,
+        )
+        self.assertEqual(resumed["version"], 2)
+        self.assertEqual(resumed["final_locals"], {"score": 33})
+        self.assertEqual(
+            verify_checkpoint(restored_path, self.checkpoint)["current_events"], 3
+        )
+
     async def test_cli_snapshot_and_verify_are_reproducible(self):
         created = await self.store.create()
         commands = [
