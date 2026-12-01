@@ -128,6 +128,7 @@ def create_checkpoint(db_path: str, output: str) -> dict:
             # write must not leave a plausible but incomplete checkpoint.
             if fd >= 0:
                 os.close(fd)
+                fd = -1
             os.unlink(destination)
             raise
     finally:
@@ -146,8 +147,9 @@ def _unique_keys(pairs):
     return result
 
 
-def _read_checkpoint(checkpoint_path: str) -> dict:
+def _read_checkpoint(checkpoint_path: str, db: Path) -> dict:
     path = _absolute_path(checkpoint_path)
+    _private_checkpoint_parent(path, db)
     flags = os.O_RDONLY
     if not hasattr(os, "O_NOFOLLOW"):
         raise CheckpointError("No-follow open support is required")
@@ -184,7 +186,7 @@ def verify_checkpoint(db_path: str, checkpoint_path: str) -> dict:
     a hash mismatch at the checkpointed sequence is always refused.
     """
     db = _absolute_path(db_path)
-    recorded = _read_checkpoint(checkpoint_path)
+    recorded = _read_checkpoint(checkpoint_path, db)
     summary = _snapshot(db, recorded["events"])
     if summary["checkpoint_entry_hash"] != recorded["head_hash"]:
         raise CheckpointError("Journal disagrees with retained checkpoint")
