@@ -8,7 +8,7 @@ execution, debugger events, governance proof, or LRS-Agents integration. It does
 provide a [deterministic, bounded NBCL subset](nbcl-bounded-execution.md) for
 pure commands and short inline source programs with **nonpersistent, per-request integer registers**.
 It is distinct from the root [`main.py`](../main.py) gateway, which still
-reports **negative** NBOS compatibility. An **optional**, explicitly authenticated [expiring session API](nbos-reference-sessions.md) can retain bounded registers across requests in the reference process. Original `/execute` requests remain stateless.
+reports **negative** NBOS compatibility. An **optional**, explicitly authenticated [expiring session API](nbos-reference-sessions.md) can retain bounded registers across requests in the reference process. A separately configured owner-only SQLite WAL mode adds restart recovery and same-host serialized updates. Original `/execute` requests remain stateless; no production agent, authorization or general interpreter is claimed.
 
 ## Actual implemented and declared operations
 
