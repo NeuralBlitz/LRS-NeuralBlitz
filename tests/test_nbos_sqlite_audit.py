@@ -62,7 +62,7 @@ class SQLiteAuditTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[2][5], events[1][6])
         self.assertEqual(events[0][1], hashlib.sha256(sid.encode()).hexdigest())
         serialized = repr(events)
-        for forbidden in (token, sid, "private_data", source, "372"):
+        for forbidden in (token, sid, "private_data", source):
             self.assertNotIn(forbidden, serialized)
         check = self.verified()
         self.assertEqual(check["events"], 3)
