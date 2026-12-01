@@ -1,6 +1,8 @@
 """Real loopback HTTP proof of opt-in SQLite session restart recovery."""
 
 import os
+import sqlite3
+from gateway.nbos_sqlite_audit import verify_audit
 from pathlib import Path
 import socket
 import subprocess
@@ -85,6 +87,10 @@ class SQLiteReferenceRestartSmoke(unittest.TestCase):
             caps.json()["reference_sessions"]["storage"],
             "sqlite_wal_local_disk",
         )
+        self.assertEqual(
+            caps.json()["reference_sessions"]["mutation_audit"],
+            "transactional_sqlite_sha256_chain_offline_only",
+        )
         created = self.client.post(
             self.url + "/sessions",
             headers=self._headers(), json={"ttl_seconds": 120},
@@ -131,6 +137,20 @@ class SQLiteReferenceRestartSmoke(unittest.TestCase):
         unavailable = self.client.get(route, headers=self._headers(token))
         self.assertEqual(unavailable.status_code, 404)
         self.assertNotIn("12", unavailable.text)
+        # Audit rows and their hash chain survive the same real TCP Uvicorn
+        # restarts as committed bounded register state.
+        with sqlite3.connect(self.db_path) as connection:
+            summary = verify_audit(connection)
+            action_names = [
+                row[0] for row in connection.execute(
+                    "SELECT action FROM reference_audit ORDER BY seq"
+                )
+            ]
+        self.assertEqual(summary["events"], 4)
+        self.assertEqual(
+            action_names,
+            ["create", "execute", "execute", "revoke"],
+        )
 
 
 if __name__ == "__main__":

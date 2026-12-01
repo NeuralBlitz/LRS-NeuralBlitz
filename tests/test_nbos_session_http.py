@@ -170,6 +170,7 @@ class ReferenceSessionHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cap.json()["reference_sessions"]["available"])
         self.assertEqual(cap.json()["reference_sessions"]["storage"],
                          "process_memory_only")
+        self.assertEqual(cap.json()["reference_sessions"]["mutation_audit"], "none")
         self.assertEqual(cap.json()["reference_sessions"]["max_active"], 32)
         self.assertEqual(cap.json()["reference_sessions"]["ttl_seconds_max"], 900)
         operations = cap.json()["operations"]
