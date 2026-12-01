@@ -10,6 +10,8 @@ Before every remote NBOS operation, the client sends a **Bearer-authenticated** 
 
 The `/execute` path carries **three different payload types**: `{command: string}`, `{source: string}` (bounded inline multi-line program), and `{program: string, breakpoints: []}` (legacy file-path execution, not supported by the reference). Before any call, discovery must provide an explicit `execution_modes` array containing the relevant `command`, `source`, and/or `file` modes. The read-only reference advertises only `command` and `source`. Missing, malformed or unknown modes fail closed; a reference server must **never receive a local file path**. This is strict client-side permission negotiation, not proof of access-control enforcement by a remote backend.
 
+The optional [reference session API](nbos-reference-sessions.md) advertises exact `POST /sessions` and wildcard `GET /sessions/*`, `POST /sessions/*/execute`, and `DELETE /sessions/*` operations. The TypeScript client preflights each method before sending a distinct `X-NBOS-Session-Token`; it validates the lease format, returned register bounds, and incremented completion version. This does not establish real user identity, distributed transactions, or cryptographic attestation.
+
 Discovery is repeated for each operation (no stale capability cache). This is interface negotiation, **not security attestation** and not a substitute for a trusted backend identity, access controls, or executable integration evidence.
 
 ## Current response requirements
