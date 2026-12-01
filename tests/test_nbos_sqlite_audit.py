@@ -190,6 +190,56 @@ class SQLiteAuditTests(unittest.IsolatedAsyncioTestCase):
             (await restored.inspect(sid, token))["registers"], {"x": 12}
         )
 
+    async def test_two_processes_import_legacy_state_exactly_once(self):
+        # Both processes initialize the same pre-audit SQLite DB
+        # concurrently. Schema detection must occur under BEGIN IMMEDIATE.
+        import os
+        legacy = str(Path(self.temp.name) / "legacy-race.sqlite")
+        with sqlite3.connect(legacy) as db:
+            db.execute("""
+                CREATE TABLE reference_sessions (
+                  session_id TEXT PRIMARY KEY,
+                  secret_digest BLOB NOT NULL CHECK(length(secret_digest) = 32),
+                  expires_at REAL NOT NULL,
+                  version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
+                  registers_json TEXT NOT NULL
+                )
+            """)
+            db.execute(
+                """INSERT INTO reference_sessions
+                   (session_id, secret_digest, expires_at, version, registers_json)
+                   VALUES (?, ?, ?, ?, ?)""",
+                ("r" * 24, hashlib.sha256(b"private-test-secret").digest(),
+                 self.now + 300, 3, '{"counter":44}'),
+            )
+        os.chmod(legacy, 0o600)
+        script = (
+            "import sys\n"
+            "from gateway.nbos_sqlite_sessions import SQLiteSessionStore\n"
+            "SQLiteSessionStore(sys.argv[1])\n"
+            "print('initialized')\n"
+        )
+        async def initialize():
+            child = await asyncio.create_subprocess_exec(
+                sys.executable, "-c", script, legacy,
+                cwd=str(Path(__file__).resolve().parents[1]),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            out, err = await asyncio.wait_for(child.communicate(), timeout=15)
+            self.assertEqual(child.returncode, 0, err.decode()[-300:])
+            self.assertEqual(out.strip(), b"initialized")
+        await asyncio.gather(initialize(), initialize())
+        with sqlite3.connect(legacy) as db:
+            rows = db.execute(
+                "SELECT action, version FROM reference_audit ORDER BY seq"
+            ).fetchall()
+            summary = verify_audit(db)
+            marker = db.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(rows, [("import_existing", 3)])
+        self.assertEqual(summary["events"], 1)
+        self.assertEqual(marker, 1)
+
     async def test_missing_previously_installed_audit_fails_startup(self):
         created = await self.store.create()
         with sqlite3.connect(self.db) as db:
