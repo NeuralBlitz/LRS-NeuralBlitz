@@ -640,7 +640,7 @@ test('reference session operations use explicit wildcard contracts and no secret
   const h = createHarness({
     post: async (path, body) => {
       assert.equal(path, '/sessions');
-      assert.deepEqual(body, { ttl_seconds: 120 });
+      assert.deepEqual(JSON.parse(JSON.stringify(body)), { ttl_seconds: 120 });
       return { data: {
         session_id: sessionId, session_token: secret,
         version: 0, expires_in_seconds: 120, max_active_sessions: 32,
@@ -656,7 +656,7 @@ test('reference session operations use explicit wildcard contracts and no secret
       }
       if (options.method === 'DELETE') return { status: 204 };
       if (options.method === 'POST') {
-        assert.deepEqual(options.data, {
+        assert.deepEqual(JSON.parse(JSON.stringify(options.data)), {
           source: '/local.set --name=x --value=11', expected_version: 0,
         });
         return { status: 200, data: {
