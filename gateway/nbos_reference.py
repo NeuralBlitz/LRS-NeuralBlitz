@@ -75,7 +75,7 @@ async def reference_home():
 
 @app.get("/nbos/v1/capabilities")
 async def reference_capabilities():
-    """Protocol compatible *only* for these three read-only operations."""
+    """Describe the exact bounded endpoints implemented by this adapter."""
     return {
         "protocol": "nbos/1",
         "service": "lrs-neuralblitz-readonly-reference",
@@ -100,6 +100,11 @@ async def reference_capabilities():
                 "sqlite_begin_immediate_with_expected_version"
                 if isinstance(app.state.session_store, SQLiteSessionStore)
                 else "serialized_with_expected_version"
+            ),
+            "mutation_audit": (
+                "transactional_sqlite_sha256_chain_offline_only"
+                if isinstance(app.state.session_store, SQLiteSessionStore)
+                else "none"
             ),
         },
         "supported_commands": list(REFERENCE_COMMANDS),
