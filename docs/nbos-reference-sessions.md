@@ -1,8 +1,8 @@
-# NBOS reference sessions — bounded, expiring process-local state
+# NBOS reference sessions — bounded, expiring local state
 
 **Status: pre-production, local development only.** This optional feature belongs exclusively to the separate [NBOS reference adapter](nbos-readonly-reference.md), not the main Python gateway. It supports only the [finite NBCL subset](nbcl-bounded-execution.md). It is **not** a NeuralBlitz agent runtime, production identity system, distributed session database, or general-purpose execution engine.
 
-The original `POST /execute` remains stateless and allocates fresh registers for each request. New session endpoints preserve explicitly authorized register values **across requests in one process**, but only until revocation, expiry, or restart.
+The original `POST /execute` remains stateless and allocates fresh registers for each request. New session endpoints preserve explicitly authorized register values **across requests**. The default remains process-local memory, which is lost on restart. An **explicitly enabled SQLite WAL store** can preserve these bounded values across restarts on one trusted host, subject to the same fixed expiry and revocation rules.
 
 ## Implemented contract
 
@@ -23,7 +23,9 @@ Versioned capability discovery advertises `POST /sessions`, `GET /sessions/*`, `
 - **Atomic compare-and-swap:** every execution supplies `expected_version`. Two concurrent writers submitting the same version cannot both commit. Stale versions return HTTP **409**, with no state changes. Successful executions advance the version, even when they only read state.
 - **No partial results on invalid programs:** an invalid command, undefined register, overflow or ninth register returns HTTP **422** and leaves the committed state and version untouched.
 - **Strict bounds:** at most 32 active sessions per Python process, a fixed absolute TTL of 30–900 seconds, up to eight registers per session (bounded integers ±1,000,000), and at most 16 operations, 64 lines or 4,096 characters per program. Capacity exhaustion returns HTTP **429**. Expired records are purged on subsequent session operations.
-- **Single-process only:** a process-local `asyncio.Lock` serializes mutations and expected-version checks. All state vanishes on restart; multiple Uvicorn workers or hosts cannot share session records. This is **not durable storage, RBAC, a user directory, cross-process coordination, rate limiting, TLS or an internet-facing service**.
+- **Default in-memory mode:** a process-local `asyncio.Lock` serializes changes; all state vanishes on restart. Multiple Uvicorn workers do not share state in this mode.
+- **Explicit SQLite WAL mode:** an owner-only database file inside a real, owner-controlled private directory is required. SQLite `BEGIN IMMEDIATE` plus `synchronous=FULL` and WAL serialize version-checked commits across connections/processes **on the same host**; a successful committed register update is recoverable after a process restart. A transaction interrupted by process termination before commit is rolled back. SQLite records contain bounded register values and a SHA-256 digest of each 256-bit session secret, **not plaintext session secrets**. The store fails application startup for insecure or invalid paths instead of silently reverting to in-memory mode. Absolute expiry uses wall-clock time and therefore depends on correct host time.
+- **Operational limits:** SQLite is still **not** production RBAC, an external identity provider, a user directory, cross-host high availability, an encrypted-at-rest database, rate limiting, robust backup/restore, TLS, or an internet-facing service. Sharing one SQLite database across NFS/network storage is unsupported. Use only a trusted local filesystem; workers sharing one SQLite file on one host have cross-process CAS, but broad multi-worker operational certification has not been performed.
 - **User interface:** the typed `NBOSClient` methods are available to programmatic extension callers; the VS Code command UI does not yet offer interactive session management. Session secrets are held in the explicit returned lease object, not placed in VS Code settings, logs or a repository file.
 
 ## Reproducible local example
@@ -55,4 +57,4 @@ curl -fsS -X DELETE -H "Authorization: Bearer $LRS_GATEWAY_API_TOKEN" \
 unset NBOS_SESSION_ID NBOS_SESSION_TOKEN
 ```
 
-The Python tests in `tests/test_nbos_session_store.py` and `tests/test_nbos_session_http.py`, plus real Axios/Uvicorn tests in `tests/nbosReference.real.integration.cjs`, exercise the exact limited behavior. Passing them does **not** certify production multi-tenancy, live identity, process restart recovery, independent security assessment, real LRS-agent integration or full NBCL functionality.
+The Python tests in `tests/test_nbos_session_store.py`, `tests/test_nbos_session_http.py`, `tests/test_nbos_sqlite_sessions.py`, and the **actual HTTP server restart** suite `tests/test_nbos_sqlite_live_restart.py`, plus real Axios/Uvicorn tests in `tests/nbosReference.real.integration.cjs`, verify the exact supported behavior. Passing them does **not** certify production multi-tenancy, live identity, multi-host failover, independent security assessment, real LRS-agent integration or full NBCL functionality.
