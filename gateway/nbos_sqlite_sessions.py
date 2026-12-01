@@ -1,0 +1,275 @@
+"""Opt-in SQLite persistence for strictly bounded NBCL reference sessions.
+
+Single-host, same-UID development storage. SQLite BEGIN IMMEDIATE serializes
+writers across independent connections and processes; synchronous=FULL and
+WAL provide transaction recovery, not a claim of production high availability.
+No arbitrary NBCL execution, file access FROM instructions, or user identity.
+"""
+
+import asyncio
+from contextlib import closing
+import hashlib
+import hmac
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import stat
+import time
+from typing import Callable
+
+from gateway.nbcl_subset import SubsetSyntaxError, run_program
+from gateway.nbos_sessions import (
+    MAX_ACTIVE_SESSIONS, MAX_TTL_SECONDS, MIN_TTL_SECONDS, SessionFault,
+)
+
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{24}", re.ASCII)
+
+
+class SQLiteSessionStore:
+    """Fixed-capacity SQL store with independently authenticated versioned CAS.
+
+    An explicitly configured, owned, private directory is required; the DB
+    and WAL sidecars may contain session register values and secret digests.
+    A connection and BEGIN IMMEDIATE transaction are created per operation
+    so locks coordinate *across processes*. SQLite work runs in a thread,
+    not in FastAPI's event loop.
+    """
+
+    storage = "sqlite_wal_local_disk"
+
+    def __init__(
+        self, path: str, *, clock: Callable[[], float] = time.time,
+    ):
+        if not isinstance(path, str) or not path or not os.path.isabs(path):
+            raise ValueError("SQLite session path must be an explicit absolute path")
+        name = Path(path)
+        parent = name.parent
+        if (
+            str(parent.resolve(strict=True)) != str(parent)
+            or not stat.S_ISDIR(parent.stat(follow_symlinks=False).st_mode)
+        ):
+            raise ValueError("SQLite session parent must be a real directory")
+        parent_stat = parent.stat(follow_symlinks=False)
+        if not hasattr(os, "getuid") or parent_stat.st_uid != os.getuid() or (
+            stat.S_IMODE(parent_stat.st_mode) & 0o077
+        ):
+            raise ValueError("SQLite session parent must be private and owned")
+        if not hasattr(os, "O_NOFOLLOW"):
+            raise ValueError("SQLite session storage requires no-follow file support")
+
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        if hasattr(os, "O_CLOEXEC"):
+            flags |= os.O_CLOEXEC
+        fd = os.open(path, flags, 0o600)
+        try:
+            db_stat = os.fstat(fd)
+            if (
+                not stat.S_ISREG(db_stat.st_mode) or
+                db_stat.st_uid != os.getuid() or
+                stat.S_IMODE(db_stat.st_mode) != 0o600 or
+                db_stat.st_nlink != 1
+            ):
+                raise ValueError("SQLite session database must be owner-only and regular")
+        finally:
+            os.close(fd)
+
+        self.path = path
+        self._clock = clock
+        with closing(self._connect()) as connection:
+            mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+            if str(mode).lower() != "wal":
+                raise RuntimeError("SQLite WAL journal is unavailable")
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS reference_sessions (
+                  session_id TEXT PRIMARY KEY,
+                  secret_digest BLOB NOT NULL CHECK(length(secret_digest) = 32),
+                  expires_at REAL NOT NULL,
+                  version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
+                  registers_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_reference_session_expiry
+                ON reference_sessions(expires_at);
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            self.path, timeout=5, isolation_level=None
+        )
+        connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute("PRAGMA synchronous=FULL")
+        return connection
+
+    @staticmethod
+    def _prune(connection: sqlite3.Connection, now: float) -> None:
+        connection.execute(
+            "DELETE FROM reference_sessions WHERE expires_at <= ?", (now,),
+        )
+
+    @staticmethod
+    def _authorized(
+        connection: sqlite3.Connection, identifier: str, secret: str,
+    ) -> tuple[float, int, dict[str, int]]:
+        if (
+            not isinstance(identifier, str)
+            or _SESSION_ID.fullmatch(identifier) is None
+            or not isinstance(secret, str)
+            or len(secret) != 43
+            or not secret.isascii()
+        ):
+            raise SessionFault(404, "session_unavailable")
+        row = connection.execute(
+            """SELECT secret_digest, expires_at, version, registers_json
+               FROM reference_sessions WHERE session_id = ?""",
+            (identifier,),
+        ).fetchone()
+        if row is None or not hmac.compare_digest(
+            hashlib.sha256(secret.encode("ascii")).digest(), row[0]
+        ):
+            raise SessionFault(404, "session_unavailable")
+        try:
+            registers = json.loads(row[3])
+            if not isinstance(registers, dict):
+                raise ValueError("invalid stored registers")
+        except (TypeError, ValueError) as exc:
+            # A malformed database must never be reinterpreted as empty state.
+            raise RuntimeError("Corrupt SQLite reference register state") from exc
+        return float(row[1]), int(row[2]), registers
+
+    def _run_transaction(self, operation):
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                value = operation(connection)
+                connection.commit()
+                return value
+            except BaseException:
+                connection.rollback()
+                raise
+
+    def _create(self, ttl_seconds: int):
+        if type(ttl_seconds) is not int or not (
+            MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS
+        ):
+            raise SessionFault(422, "invalid_session_ttl")
+
+        def create(connection):
+            now = self._clock()
+            self._prune(connection, now)
+            active = connection.execute(
+                "SELECT count(*) FROM reference_sessions"
+            ).fetchone()[0]
+            if active >= MAX_ACTIVE_SESSIONS:
+                raise SessionFault(429, "session_capacity_exceeded")
+            identifier = secrets.token_urlsafe(18)
+            secret = secrets.token_urlsafe(32)
+            connection.execute(
+                """INSERT INTO reference_sessions
+                   (session_id, secret_digest, expires_at, version, registers_json)
+                   VALUES (?, ?, ?, 0, ?)""",
+                (
+                    identifier,
+                    hashlib.sha256(secret.encode("ascii")).digest(),
+                    now + ttl_seconds,
+                    "{}",
+                ),
+            )
+            return {
+                "session_id": identifier,
+                "session_token": secret,
+                "version": 0,
+                "expires_in_seconds": ttl_seconds,
+                "max_active_sessions": MAX_ACTIVE_SESSIONS,
+            }
+
+        return self._run_transaction(create)
+
+    def _inspect(self, identifier: str, secret: str):
+        def inspect(connection):
+            now = self._clock()
+            self._prune(connection, now)
+            deadline, version, registers = self._authorized(
+                connection, identifier, secret
+            )
+            return {
+                "session_id": identifier,
+                "version": version,
+                "registers": dict(sorted(registers.items())),
+                "expires_in_seconds": max(1, math.ceil(deadline - now)),
+            }
+
+        return self._run_transaction(inspect)
+
+    def _execute(
+        self, identifier: str, secret: str, source: str,
+        expected_version: int, status_provider: Callable[[], dict],
+    ):
+        def execute(connection):
+            now = self._clock()
+            self._prune(connection, now)
+            _deadline, version, registers = self._authorized(
+                connection, identifier, secret
+            )
+            if type(expected_version) is not int or expected_version < 0:
+                raise SessionFault(422, "invalid_expected_version")
+            if expected_version != version:
+                raise SessionFault(409, "session_version_conflict")
+            outcome = run_program(
+                source, status_provider, initial_locals=dict(registers)
+            )
+            changed = connection.execute(
+                """UPDATE reference_sessions
+                   SET version = version + 1, registers_json = ?
+                   WHERE session_id = ? AND version = ?""",
+                (
+                    json.dumps(
+                        outcome["final_locals"], sort_keys=True,
+                        separators=(",", ":"), ensure_ascii=True,
+                    ),
+                    identifier,
+                    version,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise SessionFault(409, "session_version_conflict")
+            return {
+                **outcome,
+                "session_id": identifier,
+                "version": version + 1,
+            }
+
+        return self._run_transaction(execute)
+
+    def _revoke(self, identifier: str, secret: str):
+        def revoke(connection):
+            self._prune(connection, self._clock())
+            self._authorized(connection, identifier, secret)
+            connection.execute(
+                "DELETE FROM reference_sessions WHERE session_id = ?",
+                (identifier,),
+            )
+
+        self._run_transaction(revoke)
+
+    async def create(self, ttl_seconds: int = MAX_TTL_SECONDS):
+        return await asyncio.to_thread(self._create, ttl_seconds)
+
+    async def inspect(self, identifier: str, secret: str):
+        return await asyncio.to_thread(self._inspect, identifier, secret)
+
+    async def execute(
+        self, identifier: str, secret: str, source: str, expected_version: int,
+        status_provider: Callable[[], dict],
+    ):
+        return await asyncio.to_thread(
+            self._execute, identifier, secret, source, expected_version,
+            status_provider,
+        )
+
+    async def revoke(self, identifier: str, secret: str):
+        await asyncio.to_thread(self._revoke, identifier, secret)
