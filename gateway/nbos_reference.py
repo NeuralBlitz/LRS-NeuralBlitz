@@ -6,10 +6,12 @@ It never boots an agent, runs arbitrary code, reads client file paths or
 offers debugger operations. Discovery advertises only tested methods.
 """
 
+import os
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from gateway.security import GatewayAuthMiddleware
 from gateway.nbos_sessions import SessionFault, SessionStore
+from gateway.nbos_sqlite_sessions import SQLiteSessionStore
 from gateway.nbcl_subset import (
     SUPPORTED_COMMANDS, MAX_LOCAL_REGISTERS, SubsetSyntaxError,
     parse_instruction, run_instruction, run_program,
@@ -20,7 +22,15 @@ app = FastAPI(
     version="0.1.0",
 )
 app.add_middleware(GatewayAuthMiddleware)
-app.state.session_store = SessionStore()
+
+# SQLite is strictly opt-in through an absolute, owner-only local path.
+# An invalid configuration prevents application startup; it never silently
+# downgrades to ephemeral state. Default remains process-memory only.
+_persistent_path = os.environ.get("LRS_NBOS_REFERENCE_SQLITE_PATH")
+app.state.session_store = (
+    SQLiteSessionStore(_persistent_path)
+    if _persistent_path is not None else SessionStore()
+)
 
 REFERENCE_OPERATIONS = (
     "GET /status",
@@ -58,7 +68,7 @@ async def reference_home():
         "<h1>Pre-production research prototype: read-only NBOS reference</h1>"
         "<p>No agent boot, arbitrary NBCL execution, file access or debugger."
         " Only finite, pure commands, bounded inline programs and optional "
-        "expiring in-memory reference sessions are implemented.</p>"
+        "expiring reference sessions are implemented; SQLite is opt-in.</p>"
         "</body></html>"
     )
 
@@ -78,11 +88,19 @@ async def reference_capabilities():
         "max_local_registers": MAX_LOCAL_REGISTERS,
         "reference_sessions": {
             "available": True,
-            "storage": "process_memory_only",
+            "storage": (
+                "sqlite_wal_local_disk"
+                if isinstance(app.state.session_store, SQLiteSessionStore)
+                else "process_memory_only"
+            ),
             "session_secret_required": True,
             "ttl_seconds_max": 900,
             "max_active": 32,
-            "concurrency": "serialized_with_expected_version",
+            "concurrency": (
+                "sqlite_begin_immediate_with_expected_version"
+                if isinstance(app.state.session_store, SQLiteSessionStore)
+                else "serialized_with_expected_version"
+            ),
         },
         "supported_commands": list(REFERENCE_COMMANDS),
         "execution_engine_available": False,
