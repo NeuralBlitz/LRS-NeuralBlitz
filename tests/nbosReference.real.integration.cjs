@@ -117,7 +117,7 @@ test('read-only NBOS reference responds to actual Axios client without inventing
   try {
     await awaitReady(baseURL, child);
 
-    await t.test('versioned discovery reports only three read-only operations', async () => {
+    await t.test('versioned discovery reports supported bounded operations and session API', async () => {
       const response = await axios.get(baseURL + '/nbos/v1/capabilities', {
         headers: { Authorization: 'Bearer ' + token },
         timeout: 3000, proxy: false, maxRedirects: 0,
@@ -127,6 +127,8 @@ test('read-only NBOS reference responds to actual Axios client without inventing
       assert.equal(response.data.compatible, true);
       assert.deepEqual(response.data.operations, [
         'GET /status', 'POST /introspect', 'POST /execute',
+        'POST /sessions', 'GET /sessions/*',
+        'POST /sessions/*/execute', 'DELETE /sessions/*',
       ]);
       assert.equal(response.data.execution_engine_available, false);
       assert.equal(response.data.agent_boot_available, false);
@@ -242,6 +244,80 @@ test('read-only NBOS reference responds to actual Axios client without inventing
             !Object.prototype.hasOwnProperty.call(error.response.data, 'final_locals'),
         );
       }
+    });
+
+    await t.test('real Axios creates, authorizes, commits and revokes one session', async () => {
+      const client = makeActualClient(baseURL, token);
+      const lease = await client.createReferenceSession(120);
+      assert.equal(lease.version, 0);
+      assert.equal(lease.expires_in_seconds, 120);
+      assert.equal(lease.session_id.length, 24);
+      assert.equal(lease.session_token.length, 43);
+      assert.deepEqual(JSON.parse(JSON.stringify(
+        (await client.getReferenceSession(lease)).registers
+      )), {});
+
+      const program = '/local.set --name=score --value=12\n/local.add --name=score --value=7';
+      const run1 = await client.executeReferenceSession(lease, program, 0);
+      assert.equal(run1.completed, true);
+      assert.equal(run1.version, 1);
+      assert.equal(run1.final_locals.score, 19);
+
+      const run2 = await client.executeReferenceSession(
+        lease, '/local.add --name=score --value=-2\n/local.get --name=score', 1
+      );
+      assert.equal(run2.version, 2);
+      assert.equal(run2.steps.at(-1).result.value, 17);
+      const inspected = await client.getReferenceSession(lease);
+      assert.equal(inspected.version, 2);
+      assert.equal(inspected.registers.score, 17);
+      const outsider = makeActualClient(baseURL, token);
+      await assert.rejects(outsider.getReferenceSession({
+        ...lease, session_token: 'x'.repeat(43),
+      }), e => e?.response?.status === 404);
+
+      await client.revokeReferenceSession(lease);
+      await assert.rejects(
+        client.getReferenceSession(lease),
+        e => e?.response?.status === 404,
+      );
+    });
+
+    await t.test('real concurrent writers cannot both commit stale revision', async () => {
+      const client = makeActualClient(baseURL, token);
+      const lease = await client.createReferenceSession(120);
+      const updates = await Promise.allSettled([
+        client.executeReferenceSession(lease, '/local.set --name=x --value=4', 0),
+        client.executeReferenceSession(lease, '/local.set --name=x --value=9', 0),
+      ]);
+      const completed = updates.filter(x => x.status === 'fulfilled');
+      const rejected = updates.filter(x => x.status === 'rejected');
+      assert.equal(completed.length, 1);
+      assert.equal(rejected.length, 1);
+      assert.equal(rejected[0].reason?.response?.status, 409);
+      const status = await client.getReferenceSession(lease);
+      assert.equal(status.version, 1);
+      assert.ok(status.registers.x === 4 || status.registers.x === 9);
+      await client.revokeReferenceSession(lease);
+    });
+
+    await t.test('real invalid program cannot partially commit session state', async () => {
+      const client = makeActualClient(baseURL, token);
+      const lease = await client.createReferenceSession(120);
+      await client.executeReferenceSession(
+        lease, '/local.set --name=x --value=1000000', 0
+      );
+      await assert.rejects(
+        client.executeReferenceSession(
+          lease, '/status\n/local.add --name=x --value=1', 1
+        ),
+        e => e?.response?.status === 422 &&
+          e?.response?.data?.error?.code === 'invalid_subset_program',
+      );
+      const status = await client.getReferenceSession(lease);
+      assert.equal(status.version, 1);
+      assert.equal(status.registers.x, 1000000);
+      await client.revokeReferenceSession(lease);
     });
 
     await t.test('agent boot and debug are rejected at preflight', async () => {

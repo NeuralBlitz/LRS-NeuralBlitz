@@ -26,6 +26,30 @@ export interface CommandExecutionResult {
     [field: string]: unknown;
 }
 
+/** Secret-bearing short-lived reference lease; never write it to logs or settings. */
+export interface ReferenceSessionLease {
+    session_id: string;
+    session_token: string;
+    version: number;
+    expires_in_seconds: number;
+}
+
+export interface ReferenceSessionStatus {
+    session_id: string;
+    version: number;
+    expires_in_seconds: number;
+    registers: Record<string, number>;
+}
+
+export interface ReferenceSessionExecution extends CommandExecutionResult {
+    session_id: string;
+    version: number;
+    completed: true;
+    instruction_count: number;
+    steps: Array<{line: number; command: string; result: unknown}>;
+    final_locals: Record<string, number>;
+}
+
 export interface StackFrame {
     index: number;
     name: string;
@@ -106,7 +130,7 @@ export class NBOSClient {
      * Discovery proves a declared contract, not backend trust or correctness.
      */
     private async requireCapability(
-        baseURL: string, method: 'GET' | 'POST', path: string,
+        baseURL: string, method: 'GET' | 'POST' | 'DELETE', path: string,
         executionKind?: 'command' | 'file' | 'source'
     ): Promise<void> {
         const response = await this.client.get(NBOS_CAPABILITIES_PATH, { baseURL });
@@ -123,8 +147,14 @@ export class NBOSClient {
                 typeof op !== 'string' || op.length > 128)) {
             throw new Error('NBOS backend is not compatible with nbos/1');
         }
+        // Session identifiers are random URL-safe IDs, not arbitrary URLs.
+        // Wildcard matching stays limited to these known protocol routes.
+        const sessionRoute = /^\/sessions\/[A-Za-z0-9_-]{24}(\/execute)?$/.exec(path);
         const requiredPath = path.startsWith('/debug/variables/')
-            ? '/debug/variables/*' : path;
+            ? '/debug/variables/*'
+            : sessionRoute
+                ? (sessionRoute[1] ? '/sessions/*/execute' : '/sessions/*')
+                : path;
         const operation = `${method} ${requiredPath}`;
         if (!record.operations.includes(operation)) {
             throw new Error(`NBOS backend does not advertise ${operation}`);
@@ -175,6 +205,145 @@ export class NBOSClient {
             },
             (error) => Promise.reject(error)
         );
+    }
+
+    private requireSessionLease(lease: ReferenceSessionLease): void {
+        if (!lease || typeof lease !== 'object' ||
+            typeof lease.session_id !== 'string' ||
+            !/^[A-Za-z0-9_-]{24}$/.test(lease.session_id) ||
+            typeof lease.session_token !== 'string' ||
+            !/^[A-Za-z0-9_-]{43}$/.test(lease.session_token)) {
+            throw new Error('Invalid NBOS reference session lease');
+        }
+    }
+
+    private async sessionRequest(
+        method: 'GET' | 'POST' | 'DELETE',
+        lease: ReferenceSessionLease,
+        suffix = '',
+        data?: unknown
+    ) {
+        this.requireSessionLease(lease);
+        const path = '/sessions/' + lease.session_id + suffix;
+        const baseURL = this.requireEndpoint();
+        // Fail closed before transmitting the independent session secret.
+        await this.requireCapability(baseURL, method, path);
+        return this.client.request({
+            method,
+            url: path,
+            baseURL,
+            data,
+            headers: { 'X-NBOS-Session-Token': lease.session_token }
+        });
+    }
+
+    /**
+     * Create a temporary reference session with a separate bearer secret.
+     * Do not persist or log the returned session_token. The reference service
+     * stores only its SHA-256 digest; this is not an identity provider.
+     */
+    async createReferenceSession(ttlSeconds = 900): Promise<ReferenceSessionLease> {
+        if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 30 ||
+            ttlSeconds > 900) {
+            throw new Error('Invalid NBOS reference session TTL (30–900 seconds)');
+        }
+        const response = await this.post('/sessions', { ttl_seconds: ttlSeconds });
+        const data: unknown = response.data;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            throw new Error('Malformed NBOS reference session creation response');
+        }
+        const session = data as Record<string, unknown>;
+        if (typeof session.session_id !== 'string' ||
+            !/^[A-Za-z0-9_-]{24}$/.test(session.session_id) ||
+            typeof session.session_token !== 'string' ||
+            !/^[A-Za-z0-9_-]{43}$/.test(session.session_token) ||
+            session.version !== 0 || typeof session.expires_in_seconds !== 'number' ||
+            !Number.isSafeInteger(session.expires_in_seconds) ||
+            session.expires_in_seconds < 30 || session.expires_in_seconds > 900) {
+            throw new Error('Malformed NBOS reference session lease');
+        }
+        return {
+            session_id: session.session_id,
+            session_token: session.session_token,
+            version: 0,
+            expires_in_seconds: session.expires_in_seconds
+        };
+    }
+
+    async getReferenceSession(lease: ReferenceSessionLease): Promise<ReferenceSessionStatus> {
+        const response = await this.sessionRequest('GET', lease);
+        const data: unknown = response.data;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            throw new Error('Malformed NBOS session status response');
+        }
+        const record = data as Record<string, unknown>;
+        if (record.session_id !== lease.session_id ||
+            typeof record.version !== 'number' ||
+            !Number.isSafeInteger(record.version) || record.version < 0 ||
+            typeof record.expires_in_seconds !== 'number' ||
+            !Number.isSafeInteger(record.expires_in_seconds) ||
+            record.expires_in_seconds < 1 || record.expires_in_seconds > 900 ||
+            !record.registers || typeof record.registers !== 'object' ||
+            Array.isArray(record.registers) ||
+            Object.entries(record.registers).length > 8 ||
+            Object.entries(record.registers).some(([name, value]) =>
+                !/^[a-z][a-z0-9_]{0,15}$/.test(name) ||
+                typeof value !== 'number' || !Number.isSafeInteger(value) ||
+                Math.abs(value) > 1000000)) {
+            throw new Error('Malformed NBOS session register state');
+        }
+        return record as unknown as ReferenceSessionStatus;
+    }
+
+    async executeReferenceSession(
+        lease: ReferenceSessionLease, source: string, expectedVersion: number
+    ): Promise<ReferenceSessionExecution> {
+        if (typeof source !== 'string' || !source.trim() || source.length > 4096) {
+            throw new Error('Invalid bounded NBCL session source');
+        }
+        if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+            throw new Error('Invalid NBOS expected session version');
+        }
+        const response = await this.sessionRequest('POST', lease, '/execute', {
+            source,
+            expected_version: expectedVersion
+        });
+        const data: unknown = response.data;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            throw new Error('Malformed NBOS session execution response');
+        }
+        const record = data as Record<string, unknown>;
+        const count = record.instruction_count;
+        const steps = record.steps;
+        if (record.ok !== true || record.completed !== true ||
+            record.session_id !== lease.session_id ||
+            record.version !== expectedVersion + 1 ||
+            typeof count !== 'number' || !Number.isSafeInteger(count) ||
+            count < 1 || count > 16 || !Array.isArray(steps) ||
+            steps.length !== count || steps.some((item: unknown) => {
+                if (!item || typeof item !== 'object' || Array.isArray(item)) return true;
+                const step = item as Record<string, unknown>;
+                return typeof step.line !== 'number' ||
+                    !Number.isSafeInteger(step.line) || step.line < 1 ||
+                    typeof step.command !== 'string' ||
+                    !Object.prototype.hasOwnProperty.call(step, 'result');
+            }) || !record.final_locals || typeof record.final_locals !== 'object' ||
+            Array.isArray(record.final_locals) ||
+            Object.entries(record.final_locals).length > 8 ||
+            Object.entries(record.final_locals).some(([name, value]) =>
+                !/^[a-z][a-z0-9_]{0,15}$/.test(name) ||
+                typeof value !== 'number' || !Number.isSafeInteger(value) ||
+                Math.abs(value) > 1000000)) {
+            throw new Error('Malformed NBOS session completion evidence');
+        }
+        return record as unknown as ReferenceSessionExecution;
+    }
+
+    async revokeReferenceSession(lease: ReferenceSessionLease): Promise<void> {
+        const response = await this.sessionRequest('DELETE', lease);
+        if (response.status !== 204) {
+            throw new Error('NBOS session revocation was not confirmed');
+        }
     }
 
     async boot(options: BootOptions): Promise<void> {

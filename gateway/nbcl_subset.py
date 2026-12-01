@@ -111,7 +111,9 @@ def _apply_local(instruction: Instruction, local_state: dict[str, int]) -> dict[
     raise RuntimeError("Invalid internal local instruction")
 
 
-def parse_program(source: str) -> tuple[Instruction, ...]:
+def parse_program(
+    source: str, *, initial_locals: dict[str, int] | None = None
+) -> tuple[Instruction, ...]:
     """Prevalidate a bounded program with ephemeral local registers.
 
     Blank lines and whole-line # comments are ignored. At most 16 actual
@@ -137,7 +139,15 @@ def parse_program(source: str) -> tuple[Instruction, ...]:
     # Simulate every local transition before invoking even the /status
     # provider. An invalid late read, overflow or capacity increase causes
     # rejection without executing or returning *any* program steps.
-    scratch: dict[str, int] = {}
+    scratch: dict[str, int] = dict(initial_locals) if initial_locals else {}
+    if len(scratch) > MAX_LOCAL_REGISTERS or any(
+        not isinstance(name, str)
+        or not re.fullmatch(r"[a-z][a-z0-9_]{0,15}", name, re.ASCII)
+        or type(value) is not int
+        or abs(value) > MAX_ABS_OPERAND
+        for name, value in scratch.items()
+    ):
+        raise SubsetSyntaxError("Invalid initial local register state")
     for instruction in statements:
         if instruction.name in LOCAL_COMMANDS:
             _apply_local(instruction, scratch)
@@ -184,13 +194,15 @@ def run_instruction(
 
 
 def run_program(
-    source: str, status_provider: Callable[[], dict[str, Any]]
+    source: str, status_provider: Callable[[], dict[str, Any]],
+    *, initial_locals: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Execute an entirely prevalidated finite program, returning real results."""
-    instructions = parse_program(source)
-    # Fresh local storage for every request: no globals, files, or session
-    # registry. Values are discarded even if execution fails.
-    local_state: dict[str, int] = {}
+    # Legacy /execute calls remain strictly per-request. An explicitly
+    # authorized reference session may provide a validated copy of its
+    # previously committed register state; caller state is never mutated.
+    instructions = parse_program(source, initial_locals=initial_locals)
+    local_state: dict[str, int] = dict(initial_locals) if initial_locals else {}
     steps = [
         {
             "line": instruction.line,

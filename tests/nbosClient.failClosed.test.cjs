@@ -19,6 +19,7 @@ assert.equal((compiled.diagnostics || []).filter(d => d.category === ts.Diagnost
 function createHarness({
   post = async () => ({ data: { ok: true } }),
   get = async () => ({ data: {} }),
+  request = async () => ({ data: { ok: true }, status: 200 }),
   endpoint = 'http://127.0.0.1:8765',
   endpointScope = 'user',
   capabilityResponse = {
@@ -31,6 +32,8 @@ function createHarness({
       'POST /debug/continue', 'POST /debug/stepOver',
       'POST /debug/stepInto', 'POST /debug/stepOut',
       'POST /debug/pause', 'POST /debug/evaluate',
+      'POST /sessions', 'GET /sessions/*',
+      'POST /sessions/*/execute', 'DELETE /sessions/*',
     ],
   },
 } = {}) {
@@ -53,6 +56,15 @@ function createHarness({
         return { data: capabilityResponse };
       }
       return get(endpoint);
+    },
+    request: async options => {
+      requests.push({
+        method: options.method,
+        endpoint: options.url,
+        config: options,
+        body: options.data,
+      });
+      return request(options);
     },
     interceptors: { request: { use: (handler) => { requestInterceptor = handler; } } },
   };
@@ -619,5 +631,127 @@ test('workspace and folder endpoints cannot redirect authentication secrets', as
     await secrets.store(tokenKey, 'test-only-stored-token');
     await assert.rejects(client.executeCommand('secret example'), /User settings, not workspace settings/);
     assert.equal(requests.length, 0);
+  }
+});
+
+test('reference session operations use explicit wildcard contracts and no secret in payload', async () => {
+  const sessionId = 'a'.repeat(24);
+  const secret = 'z'.repeat(43);
+  const h = createHarness({
+    post: async (path, body) => {
+      assert.equal(path, '/sessions');
+      assert.deepEqual(JSON.parse(JSON.stringify(body)), { ttl_seconds: 120 });
+      return { data: {
+        session_id: sessionId, session_token: secret,
+        version: 0, expires_in_seconds: 120, max_active_sessions: 32,
+      } };
+    },
+    request: async options => {
+      assert.equal(options.headers['X-NBOS-Session-Token'], secret);
+      if (options.method === 'GET') {
+        return { status: 200, data: {
+          session_id: sessionId, version: 0, expires_in_seconds: 118,
+          registers: {},
+        } };
+      }
+      if (options.method === 'DELETE') return { status: 204 };
+      if (options.method === 'POST') {
+        assert.deepEqual(JSON.parse(JSON.stringify(options.data)), {
+          source: '/local.set --name=x --value=11', expected_version: 0,
+        });
+        return { status: 200, data: {
+          ok: true, completed: true, session_id: sessionId, version: 1,
+          instruction_count: 1,
+          steps: [{ line: 1, command: '/local.set', result: { value: 11 } }],
+          final_locals: { x: 11 },
+        } };
+      }
+      throw new Error('Unexpected method');
+    },
+  });
+  const lease = await h.client.createReferenceSession(120);
+  assert.equal(lease.session_id, sessionId);
+  assert.equal(lease.session_token, secret);
+  const info = await h.client.getReferenceSession(lease);
+  assert.equal(info.version, 0);
+  const result = await h.client.executeReferenceSession(
+    lease, '/local.set --name=x --value=11', 0,
+  );
+  assert.equal(result.version, 1);
+  assert.equal(result.final_locals.x, 11);
+  await h.client.revokeReferenceSession(lease);
+  assert.deepEqual(h.requests.map(x => x.endpoint), [
+    '/nbos/v1/capabilities', '/sessions',
+    '/nbos/v1/capabilities', '/sessions/' + sessionId,
+    '/nbos/v1/capabilities', '/sessions/' + sessionId + '/execute',
+    '/nbos/v1/capabilities', '/sessions/' + sessionId,
+  ]);
+  assert.ok(h.requests.every(x => !JSON.stringify(x.body || {}).includes(secret)));
+  assert.ok(h.requests.filter(x => x.endpoint === '/nbos/v1/capabilities')
+    .every(x => !JSON.stringify(x.config || {}).includes(secret)));
+});
+
+test('reference session refuses invalid lease and input before contacting server', async () => {
+  const h = createHarness();
+  const lease = { session_id: 'a'.repeat(24), session_token: 'b'.repeat(43) };
+  await assert.rejects(
+    h.client.getReferenceSession({ ...lease, session_id: '../unsafe' }),
+    /Invalid NBOS reference session lease/,
+  );
+  await assert.rejects(
+    h.client.revokeReferenceSession({ ...lease, session_token: 'short' }),
+    /Invalid NBOS reference session lease/,
+  );
+  for (const ttl of [0, 29, 901, NaN, 30.5]) {
+    await assert.rejects(h.client.createReferenceSession(ttl),
+      /Invalid NBOS reference session TTL/);
+  }
+  await assert.rejects(h.client.executeReferenceSession(lease, '', 0),
+    /Invalid bounded NBCL session source/);
+  await assert.rejects(h.client.executeReferenceSession(lease, '/status', -1),
+    /Invalid NBOS expected session version/);
+  assert.equal(h.requests.length, 0);
+});
+
+test('missing wildcard capability prevents transmitting independent session secret', async () => {
+  const id = 'a'.repeat(24), secret = 'z'.repeat(43);
+  const h = createHarness({
+    capabilityResponse: {
+      protocol: 'nbos/1', compatible: true, operations: ['POST /sessions'],
+    },
+  });
+  await assert.rejects(h.client.getReferenceSession({
+    session_id: id, session_token: secret,
+  }), /does not advertise GET \/sessions\/\*/);
+  assert.deepEqual(h.requests.map(x => x.endpoint), ['/nbos/v1/capabilities']);
+});
+
+test('session execution rejects false completion and mismatched versions', async () => {
+  const lease = { session_id: 'a'.repeat(24), session_token: 'z'.repeat(43) };
+  const broken = [
+    { ok: true, completed: false },
+    { ok: true, completed: true, session_id: lease.session_id,
+      version: 7, instruction_count: 1,
+      steps: [{ line: 1, command: '/status', result: {} }], final_locals: {} },
+    { ok: true, completed: true, session_id: lease.session_id,
+      version: 1, instruction_count: 1,
+      steps: [], final_locals: {} },
+    { ok: true, completed: true, session_id: lease.session_id,
+      version: 1, instruction_count: 1,
+      steps: [{ line: 1, command: '/status' }], final_locals: {} },
+    { ok: true, completed: true, session_id: lease.session_id,
+      version: 1, instruction_count: 1,
+      steps: [{ line: 1, command: '/status', result: {} }],
+      final_locals: { x: 1000001 } },
+  ];
+  for (const data of broken) {
+    const h = createHarness({ request: async () => ({ status: 200, data }) });
+    await assert.rejects(
+      h.client.executeReferenceSession(lease, '/status', 0),
+      /Malformed NBOS session completion evidence/,
+    );
+    assert.deepEqual(h.requests.map(x => x.endpoint), [
+      '/nbos/v1/capabilities', '/sessions/' + lease.session_id + '/execute',
+    ]);
   }
 });
