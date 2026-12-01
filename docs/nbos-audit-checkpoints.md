@@ -50,12 +50,14 @@ broken journal causes a nonzero exit. A checkpoint file contains
 `format`, `events`, `head_hash` and `created_unix_ms`, and
 **never** contains credentials, session IDs, NBCL programs or register data.
 
+The optional [Ed25519 signed-checkpoint tool](nbos-signed-checkpoints.md) can sign these unchanged checkpoint records with an encrypted offline private key and verify signatures against an independently distributed public key. Signing does not automatically publish, notarize or immutably retain the checkpoint.
+
 **Important:** Creating a checkpoint in a second directory on the same
 machine does **not** make it independently trustworthy. An operator must
 transfer the generated file to a separate, access-controlled system (for
 example, an immutable organizational artifact store or offline removable
 media with appropriate custody). This repository does not automatically
-upload, timestamp, notarize, sign or protect that copy. Verification assumes
+upload, timestamp, notarize or protect that copy; optional offline signing requires a separate operator-controlled tool. Verification assumes
 the operator has retrieved the **authentic, separately retained** file.
 
 ## Backup and restoration boundary
@@ -81,8 +83,7 @@ The database file is read without modifying its journal.
 
 - **No automatic enforcement on server startup.** The operator must run
   the checkpoint verifier explicitly during restore or release review.
-- **No immutable signature or timestamp authority.** Anyone who controls
-  both the database and the purported checkpoint can forge a matching pair.
+- **No built-in immutable timestamp authority.** Unsigned checkpoints can be forged by anyone controlling both database and checkpoint. Optional Ed25519 signatures add authenticity relative to an independently trusted public key and protected signer but do not implement timestamping or immutable publication.
   A checkpoint stored alongside the database protects neither.
 - **No coverage after the checkpointed prefix.** Malicious rewrites of
   later uncheckpointed tail events cannot be detected by an earlier anchor;
