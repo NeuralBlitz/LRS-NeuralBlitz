@@ -26,7 +26,8 @@ Return to the [main README](../README.md) for the verified product scope. The or
 - [NBOS client response validation](nbos-client-protocol-validation.md) — transport acknowledgements versus completed work
 - [Read-only NBOS protocol reference](nbos-readonly-reference.md) — opt-in real HTTP adapter, finite pure commands and positive Axios/Uvicorn tests; no full NBCL engine
 - [Bounded NBCL subset grammar and program tests](nbcl-bounded-execution.md) — exact integer arithmetic, 16-step limit, reject-before-evaluation contract, real cross-runtime evidence
-- [Expiring NBOS reference sessions](nbos-reference-sessions.md) — separate session credentials, 30–900 second TTL, optimistic version checks and in-memory-only state; not production identity
+- [Expiring NBOS reference sessions](nbos-reference-sessions.md) — separate session credentials, fixed TTL, optimistic version checks and optional owner-only SQLite WAL persistence; not production identity
+- [SQLite session mutation journal](nbos-sqlite-audit.md) — transaction-coupled metadata-only hash chain, offline verifier, and explicit limits on local tamper detection
 - [Language asset boundaries](vscode-extension-language-assets.md) — provisional ReflexælLang / LoN grammar support
 - [VS Code webview security](vscode-webview-security.md) — tested text escaping and webview script restrictions
 - [VSIX candidate packaging](vscode-candidate-packaging.md) — allowlisted bundle, artifact checksums, and no-publish boundary
