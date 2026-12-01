@@ -171,6 +171,11 @@ class SQLiteAuditTests(unittest.IsolatedAsyncioTestCase):
                 (sid, hashlib.sha256(token.encode()).digest(),
                  self.now + 120, 1, '{"x":12}'),
             )
+        # The real reference store intentionally refuses SQLite databases
+        # made with the caller's typical permissive 0644 default umask.
+        # A valid legacy fixture must satisfy the established 0600 contract.
+        import os
+        os.chmod(legacy, 0o600)
         restored = SQLiteSessionStore(legacy, clock=lambda: self.now)
         with sqlite3.connect(legacy) as db:
             events = db.execute(
