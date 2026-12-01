@@ -28,7 +28,7 @@ by **1,000,000,000,000** in magnitude. Division, exponentiation,
 floating point, unbounded integer evaluation, Python syntax, command
 pipelines, flags outside this grammar and every other NBCL command are
 rejected. There is no dynamic evaluation, file read, shell execution,
-network request, model invocation or persisted session state. Local-register names are ASCII lowercase identifiers of 1–16 characters: a leading `a-z`, followed by `a-z`, digits or underscores. At most **8 distinct registers** can be created in one program. `/local.*` instructions are **not permitted** in single-command requests.
+network request, model invocation or implicit persisted session state. Local-register names are ASCII lowercase identifiers of 1–16 characters: a leading `a-z`, followed by `a-z`, digits or underscores. At most **8 distinct registers** can be created in one program. `/local.*` instructions are **not permitted** in single-command requests.
 
 ## Bounded inline programs
 
@@ -60,7 +60,7 @@ Successful programs return one verified result per executed statement:
 }
 ```
 
-Successful inline programs also return `final_locals`, a sorted dictionary of the program's last register values. It is empty when no local registers were used. Each request allocates a **fresh local dictionary**, even when callers reuse the same bearer token; no state is persisted, shared between HTTP requests, or reconstructed after process restart.
+Successful inline programs also return `final_locals`, a sorted dictionary of the program's last register values. It is empty when no local registers were used. The original stateless `/execute` request allocates a **fresh local dictionary**, even when callers reuse the same gateway bearer token. The separate, optional [reference session API](nbos-reference-sessions.md) can retain bounded registers between explicitly authorized requests in one process, but state never survives expiry, revocation or restart.
 
 For example, a single inline program can run:
 
@@ -113,7 +113,7 @@ client; Python tests validate pure arithmetic, complete preparse,
 resource limits and rejection of unsafe syntax.
 
 **Not implemented:** arbitrary or canonical complete NBCL/Reflexæl
-semantics, persistent variables or sessions, loops, user-defined functions, DRS graph mutation,
+semantics, durable variables or full agent sessions, loops, user-defined functions, DRS graph mutation,
 AI inference, execution of submitted files, breakpoints, agent sessions,
 per-user tenancy, a sandbox for arbitrary programs, or public ingress
 security. The result is genuine computation for a deliberately narrow
