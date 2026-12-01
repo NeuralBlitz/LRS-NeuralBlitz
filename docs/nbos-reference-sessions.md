@@ -24,6 +24,7 @@ Versioned capability discovery advertises `POST /sessions`, `GET /sessions/*`, `
 - **No partial results on invalid programs:** an invalid command, undefined register, overflow or ninth register returns HTTP **422** and leaves the committed state and version untouched.
 - **Strict bounds:** at most 32 active sessions per Python process, a fixed absolute TTL of 30–900 seconds, up to eight registers per session (bounded integers ±1,000,000), and at most 16 operations, 64 lines or 4,096 characters per program. Capacity exhaustion returns HTTP **429**. Expired records are purged on subsequent session operations.
 - **Default in-memory mode:** a process-local `asyncio.Lock` serializes changes; all state vanishes on restart. Multiple Uvicorn workers do not share state in this mode.
+- **SQLite mutation evidence:** successful create, execute, revoke, and expiry transitions are accompanied by a [bounded, transaction-coupled metadata-only audit record](nbos-sqlite-audit.md). An offline hash-chain verifier detects some corruptions but is not tamper-proof. The in-memory mode has no durable mutation audit.
 - **Explicit SQLite WAL mode:** an owner-only database file inside a real, owner-controlled private directory is required. SQLite `BEGIN IMMEDIATE` plus `synchronous=FULL` and WAL serialize version-checked commits across connections/processes **on the same host**; a successful committed register update is recoverable after a process restart. A transaction interrupted by process termination before commit is rolled back. SQLite records contain bounded register values and a SHA-256 digest of each 256-bit session secret, **not plaintext session secrets**. The store fails application startup for insecure or invalid paths instead of silently reverting to in-memory mode. Absolute expiry uses wall-clock time and therefore depends on correct host time.
 - **Operational limits:** SQLite is still **not** production RBAC, an external identity provider, a user directory, cross-host high availability, an encrypted-at-rest database, rate limiting, robust backup/restore, TLS, or an internet-facing service. Sharing one SQLite database across NFS/network storage is unsupported. Use only a trusted local filesystem; workers sharing one SQLite file on one host have cross-process CAS, but broad multi-worker operational certification has not been performed.
 - **User interface:** the typed `NBOSClient` methods are available to programmatic extension callers; the VS Code command UI does not yet offer interactive session management. Session secrets are held in the explicit returned lease object, not placed in VS Code settings, logs or a repository file.
@@ -37,7 +38,7 @@ The parent directory must exist, be owned by the current OS user, be
 private (no group/other permission bits), and contain no resolved symlinks.
 The database must be a non-symlink, regular file owned by that user with
 mode `0600`. Newly created files are opened with mode `0600`.
-The database, `-wal` and `-shm` sidecars must remain inside that same
+The database, `-wal` and `-shm` sidecars and the `reference_audit` table must remain inside that same
 protected directory. Never locate it in a shared, public, NFS or
 repository-tracked directory.
 
@@ -56,10 +57,10 @@ Use this SQLite configuration on the reference process **only**. It does
 not alter the root `main.py` gateway, create new NBCL capabilities or
 authorize user-supplied file paths. A missing path, permissive parent,
 symlink, unexpected file owner or insecure file mode **fails startup**.
-No automatic downgrade is permitted. The authenticated capability
+No automatic downgrade is permitted. SQLite startup validates the installed audit chain and refuses a missing or corrupted previously installed audit table; true pre-audit databases receive labeled `import_existing` baseline entries, not fabricated historical events. The audit has a 100,000-event ceiling; a mutation exceeding it rolls back and returns HTTP 507. The authenticated capability
 response will report `reference_sessions.storage:
 "sqlite_wal_local_disk"`; absent the setting it reports
-`"process_memory_only"`. Do not log full request URLs with secrets or
+`"process_memory_only"`. The SQLite mode additionally advertises `reference_sessions.mutation_audit: "transactional_sqlite_sha256_chain_offline_only"`; in-memory mode advertises `"none"`. See the [audit verification guide](nbos-sqlite-audit.md). Do not log full request URLs with secrets or
 store session credentials in Git.
 
 ## Reproducible local example
