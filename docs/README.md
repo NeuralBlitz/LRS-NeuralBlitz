@@ -28,6 +28,7 @@ Return to the [main README](../README.md) for the verified product scope. The or
 - [Bounded NBCL subset grammar and program tests](nbcl-bounded-execution.md) — exact integer arithmetic, 16-step limit, reject-before-evaluation contract, real cross-runtime evidence
 - [Expiring NBOS reference sessions](nbos-reference-sessions.md) — separate session credentials, fixed TTL, optimistic version checks and optional owner-only SQLite WAL persistence; not production identity
 - [SQLite session mutation journal](nbos-sqlite-audit.md) — transaction-coupled metadata-only hash chain, offline verifier, and explicit limits on local tamper detection
+- [Independently retained audit checkpoints](nbos-audit-checkpoints.md) — manual owner-only handoff and prefix verification to detect journal rollback and consistent rehash; custody remains external
 - [Language asset boundaries](vscode-extension-language-assets.md) — provisional ReflexælLang / LoN grammar support
 - [VS Code webview security](vscode-webview-security.md) — tested text escaping and webview script restrictions
 - [VSIX candidate packaging](vscode-candidate-packaging.md) — allowlisted bundle, artifact checksums, and no-publish boundary
