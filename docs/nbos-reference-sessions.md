@@ -28,6 +28,40 @@ Versioned capability discovery advertises `POST /sessions`, `GET /sessions/*`, `
 - **Operational limits:** SQLite is still **not** production RBAC, an external identity provider, a user directory, cross-host high availability, an encrypted-at-rest database, rate limiting, robust backup/restore, TLS, or an internet-facing service. Sharing one SQLite database across NFS/network storage is unsupported. Use only a trusted local filesystem; workers sharing one SQLite file on one host have cross-process CAS, but broad multi-worker operational certification has not been performed.
 - **User interface:** the typed `NBOSClient` methods are available to programmatic extension callers; the VS Code command UI does not yet offer interactive session management. Session secrets are held in the explicit returned lease object, not placed in VS Code settings, logs or a repository file.
 
+## Opt-in SQLite WAL mode (local filesystem only)
+
+The **default requires no configuration and remains volatile process memory**.
+To select SQLite instead, set `LRS_NBOS_REFERENCE_SQLITE_PATH` to a
+**fully absolute filename** before launching the *reference* Uvicorn process.
+The parent directory must exist, be owned by the current OS user, be
+private (no group/other permission bits), and contain no resolved symlinks.
+The database must be a non-symlink, regular file owned by that user with
+mode `0600`. Newly created files are opened with mode `0600`.
+The database, `-wal` and `-shm` sidecars must remain inside that same
+protected directory. Never locate it in a shared, public, NFS or
+repository-tracked directory.
+
+Example for a trusted Linux developer workstation:
+
+~~~sh
+umask 077
+mkdir -p "$HOME/.local/share/neuralblitz/reference-private"
+chmod 700 "$HOME/.local/share/neuralblitz/reference-private"
+export LRS_NBOS_REFERENCE_SQLITE_PATH="$HOME/.local/share/neuralblitz/reference-private/sessions.sqlite"
+export LRS_GATEWAY_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+python -m uvicorn gateway.nbos_reference:app --host 127.0.0.1 --port 8765 --no-access-log
+~~~
+
+Use this SQLite configuration on the reference process **only**. It does
+not alter the root `main.py` gateway, create new NBCL capabilities or
+authorize user-supplied file paths. A missing path, permissive parent,
+symlink, unexpected file owner or insecure file mode **fails startup**.
+No automatic downgrade is permitted. The authenticated capability
+response will report `reference_sessions.storage:
+"sqlite_wal_local_disk"`; absent the setting it reports
+`"process_memory_only"`. Do not log full request URLs with secrets or
+store session credentials in Git.
+
 ## Reproducible local example
 
 Install the pinned Python dependencies in [gateway/README.md](../gateway/README.md), start `gateway.nbos_reference:app` on `127.0.0.1:8765` with a generated `LRS_GATEWAY_API_TOKEN`, then run the following in the **same private terminal**. The session creation response contains a secret; do not log or share it.
