@@ -154,8 +154,12 @@ class SQLiteSessionStore:
         connection = sqlite3.connect(
             self.path, timeout=5, isolation_level=None
         )
-        connection.execute("PRAGMA busy_timeout=5000")
-        connection.execute("PRAGMA synchronous=FULL")
+        try:
+            connection.execute("PRAGMA busy_timeout=5000")
+            connection.execute("PRAGMA synchronous=FULL")
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
     @staticmethod
