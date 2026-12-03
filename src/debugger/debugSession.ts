@@ -106,7 +106,10 @@ export class NeuralBlitzDebugSession extends DebugSession {
                 return;
             }
             if (result.stopped) {
-                this._currentLine = result.line ?? 0;
+                if (typeof result.line !== 'number' || !Number.isSafeInteger(result.line) || result.line < 1) {
+                    throw new Error('NBOS did not confirm a valid stopped line');
+                }
+                this._currentLine = result.line;
                 this.sendResponse(response);
                 this.sendEvent(
                     new StoppedEvent('breakpoint', NeuralBlitzDebugSession.threadId)
