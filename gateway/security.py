@@ -57,9 +57,12 @@ class GatewayAuthMiddleware:
             if name.lower() == b"authorization"
         ]
         # Scoped mode never falls back to the development bearer token.
-        scoped_mode = REGISTRY_ENV in os.environ
+        required = os.environ.get("LRS_GATEWAY_SCOPED_AUTH_REQUIRED", "0")
+        scoped_mode = REGISTRY_ENV in os.environ or required == "1"
         principal = None
-        if scoped_mode:
+        if required not in ("0", "1"):
+            configured = authorized = False
+        elif scoped_mode:
             try:
                 records = parse_registry(os.environ[REGISTRY_ENV])
                 configured = True
