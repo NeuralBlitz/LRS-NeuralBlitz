@@ -139,7 +139,9 @@ def parse_program(
     # Simulate every local transition before invoking even the /status
     # provider. An invalid late read, overflow or capacity increase causes
     # rejection without executing or returning *any* program steps.
-    scratch: dict[str, int] = dict(initial_locals) if initial_locals else {}
+    if initial_locals is not None and (type(initial_locals) is not dict or len(initial_locals) > MAX_LOCAL_REGISTERS):
+        raise SubsetSyntaxError("Invalid initial local register state")
+    scratch: dict[str, int] = dict(initial_locals) if initial_locals is not None else {}
     if len(scratch) > MAX_LOCAL_REGISTERS or any(
         not isinstance(name, str)
         or not re.fullmatch(r"[a-z][a-z0-9_]{0,15}", name, re.ASCII)
@@ -201,8 +203,10 @@ def run_program(
     # Legacy /execute calls remain strictly per-request. An explicitly
     # authorized reference session may provide a validated copy of its
     # previously committed register state; caller state is never mutated.
-    instructions = parse_program(source, initial_locals=initial_locals)
-    local_state: dict[str, int] = dict(initial_locals) if initial_locals else {}
+    if initial_locals is not None and (type(initial_locals) is not dict or len(initial_locals) > MAX_LOCAL_REGISTERS):
+        raise SubsetSyntaxError("Invalid initial local register state")
+    local_state: dict[str, int] = dict(initial_locals) if initial_locals is not None else {}
+    instructions = parse_program(source, initial_locals=local_state)
     steps = [
         {
             "line": instruction.line,
