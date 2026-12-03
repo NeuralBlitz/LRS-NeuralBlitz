@@ -45,6 +45,9 @@ class GatewayAuthMiddleware:
         scope_type = scope.get("type")
         if scope_type not in ("http", "websocket"):
             return await self.app(scope, receive, send)
+        if PRINCIPAL_SCOPE_KEY in scope:
+            scope = dict(scope)
+            scope.pop(PRINCIPAL_SCOPE_KEY)
         if (
             scope_type == "http"
             and scope.get("path") == "/"
