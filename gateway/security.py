@@ -127,9 +127,10 @@ class GatewayAuthMiddleware:
             owner = principal.service_id if principal is not None else None
             with self._admission.admit(owner) as admitted:
                 if not admitted:
+                    draining = self._admission.snapshot()["draining"]
                     response = JSONResponse(
-                        {"detail": "Gateway request capacity exceeded"},
-                        status_code=429,
+                        {"detail": "Gateway draining" if draining else "Gateway request capacity exceeded"},
+                        status_code=503 if draining else 429,
                         headers={"Cache-Control": "no-store", "Retry-After": "1"},
                     )
                     await response(scope, receive, send)
