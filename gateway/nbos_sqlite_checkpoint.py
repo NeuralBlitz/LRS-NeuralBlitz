@@ -153,7 +153,8 @@ def _read_checkpoint(checkpoint_path: str, db: Path) -> dict:
     flags = os.O_RDONLY
     if not hasattr(os, "O_NOFOLLOW"):
         raise CheckpointError("No-follow open support is required")
-    flags |= os.O_NOFOLLOW
+    # Do not block opening a FIFO before the regular-file check.
+    flags |= os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(path, flags), "rb") as stream:
         metadata = os.fstat(stream.fileno())
         if (not stat.S_ISREG(metadata.st_mode) or

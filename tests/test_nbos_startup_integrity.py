@@ -43,6 +43,23 @@ class StartupIntegrityTests(unittest.TestCase):
             self.assertFalse(db.exists())
 
     @unittest.skipUnless(hasattr(os, "getuid"), "POSIX custody required")
+    def test_database_aliases_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "state.sqlite"
+            db.touch(mode=0o600)
+            alias = Path(directory) / "alias.sqlite"
+            env = {REQUIRED: "1", SQLITE_PATH: str(db),
+                   CHECKPOINT: "/unused-checkpoint", PUBLIC_KEY: "/unused-key",
+                   SIGNATURE: "/unused-signature"}
+            alias.symlink_to(db)
+            with self.assertRaisesRegex(RuntimeError, "startup integrity"):
+                verify_startup_integrity({**env, SQLITE_PATH: str(alias)})
+            alias.unlink()
+            os.link(db, alias)
+            with self.assertRaisesRegex(RuntimeError, "startup integrity"):
+                verify_startup_integrity(env)
+
+    @unittest.skipUnless(hasattr(os, "getuid"), "POSIX custody required")
     def test_verifier_result_and_sanitized_failures(self):
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / "state.sqlite"

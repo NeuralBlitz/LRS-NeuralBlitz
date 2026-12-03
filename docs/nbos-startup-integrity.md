@@ -1,6 +1,6 @@
 # NBOS signed-checkpoint startup integrity
 
-Status: experimental, single-host, opt-in; executable validation pending.
+Status: experimental, single-host, opt-in; isolated cryptographic regression passed, full runtime and CI validation pending.
 
 The reference runtime can require an independently retained signed audit
 checkpoint before initializing its SQLite session store. This is not
@@ -62,3 +62,14 @@ Tests cover partial configuration, missing databases, custody, sanitized
 errors, real Ed25519 verification, later appends and older-backup rejection
 through actual reference-module subprocess imports. Test presence is not
 evidence of a passing run.
+
+The independent cryptographic regression `tests/test_nbos_startup_crypto.py`
+was executed locally on Linux with Python 3.13.5, SQLite 3.46.1 and
+cryptography 46.0.4: eight test methods passed in 2.292 seconds. Before
+hardening, three FIFO trust-input subcases timed out at two seconds each;
+nonblocking file opens followed by regular-file checks resolved these
+observed failures. Tested source and regression Git blob hashes match
+commit `94c3ddd34a33cf17d41bc5cff7527e1c45f3f312`. This isolated suite
+uses a minimal SQLite fixture, not the full session-store or HTTP runtime.
+The separately committed runtime integration test and complete CI suite
+remain unverified.

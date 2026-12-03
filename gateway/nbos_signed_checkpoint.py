@@ -55,7 +55,8 @@ def _read_file(path: Path, *, private: bool) -> bytes:
         _private_parent(path)
     if not hasattr(os, "O_NOFOLLOW"):
         raise SignatureError("O_NOFOLLOW support required")
-    flags = os.O_RDONLY | os.O_NOFOLLOW
+    # Do not block opening a FIFO before the regular-file check.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(path, flags), "rb") as stream:
         metadata = os.fstat(stream.fileno())
         if (
