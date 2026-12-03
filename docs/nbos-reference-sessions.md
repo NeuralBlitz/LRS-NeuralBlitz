@@ -93,3 +93,46 @@ unset NBOS_SESSION_ID NBOS_SESSION_TOKEN
 ```
 
 The Python tests in `tests/test_nbos_session_store.py`, `tests/test_nbos_session_http.py`, `tests/test_nbos_sqlite_sessions.py`, and the **actual HTTP server restart** suite `tests/test_nbos_sqlite_live_restart.py`, plus real Axios/Uvicorn tests in `tests/nbosReference.real.integration.cjs`, verify the exact supported behavior. Passing them does **not** certify production multi-tenancy, live identity, multi-host failover, independent security assessment, real LRS-agent integration or full NBCL functionality.
+
+
+## Experimental service-principal ownership
+
+When the scoped service registry described in [the gateway guide](../gateway/README.md)
+is configured, the reference adapter binds every new session to the authenticated
+service ID supplied by the middleware, not to any client identity header or JSON
+property. Each subsequent read, execute and revoke must present both the same
+service identity and the independent session secret. An ownership mismatch
+returns the same 404 error as an unknown session or invalid session secret.
+Route capabilities are still required before a request reaches the session store.
+
+Both memory and SQLite stores enforce ownership inside their existing serialized
+operation boundary. SQLite adds a nullable owner column under a write transaction;
+old sessions stay unowned and cannot be claimed by a scoped identity. Legacy
+bearer mode can access only unowned sessions, not identity-bound sessions.
+
+Deployment prerequisites: stop every old worker before upgrading the SQLite
+schema, and do not run or roll back to an older binary against this database.
+Earlier binaries ignore the owner column and do not enforce ownership. Back up
+the database consistently and allow legacy sessions to expire rather than
+reassigning them. Treat service IDs as stable, never-recycled identities; reusing
+an ID can restore access to sessions associated with that ID if the secret is
+also known. Session capacity is still global, not per-service. The existing
+metadata-only audit chain does not authenticate ownership or register contents;
+the owner column is protected by local filesystem custody, not signed attestation.
+
+This is service-level session isolation within one trusted host, not enterprise
+tenant isolation, federated user identity, distributed authorization or a
+production security certification. The new regression suite includes both stores,
+legacy-schema migration, restart persistence and ASGI identity-header spoofing;
+all four committed methods passed locally; combined CI and live TCP validation remain pending.
+
+Local evidence at `b52376c2494133e53c6f60f6b30172e788f3dbc1`: Python 3.13.5,
+SQLite 3.46.1, FastAPI 0.128.2 and HTTPX 0.28.1 on Linux. Three storage
+methods passed in 0.053 seconds; the complete four-method ownership suite,
+including actual in-process ASGI requests, passed in 0.243 seconds. All nine
+local Python source/test files used in this suite were matched to their remote
+Git blob hashes. No full repository or reverse-proxy certification is implied.
+
+```sh
+python -m unittest discover -s tests -p 'test_nbos_session_ownership.py' -v
+```
