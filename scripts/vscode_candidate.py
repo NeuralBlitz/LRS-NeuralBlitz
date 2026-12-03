@@ -83,6 +83,9 @@ def verify_candidate(vsix: Path) -> None:
             raise ValueError(f"Candidate is missing essential files: {sorted(missing)}")
 
         for item in names:
+            parts = item.rstrip("/").split("/")
+            if (not item or "\\" in item or any(part in ("", ".", "..") or ":" in part for part in parts)):
+                raise ValueError("Unsafe VSIX member path")
             if item.endswith("/"):
                 continue
             if not item.startswith("extension/"):
