@@ -66,7 +66,10 @@ def verify_candidate(vsix: Path) -> None:
     if not vsix.is_file():
         raise ValueError("VSIX candidate missing")
     with zipfile.ZipFile(vsix) as archive:
-        names = set(archive.namelist())
+        members = archive.namelist()
+        names = set(members)
+        if len(members) != len(names):
+            raise ValueError("Duplicate VSIX archive member")
         if archive.testzip() is not None:
             raise ValueError("VSIX contains a corrupt archive entry")
 
