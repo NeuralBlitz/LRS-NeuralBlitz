@@ -194,13 +194,23 @@ class SQLiteSessionStore:
         ):
             raise SessionFault(404, "session_unavailable")
         try:
-            registers = json.loads(row[3])
+            raw = row[3]
+            if type(raw) is not str or len(raw) > 1024:
+                raise ValueError("invalid stored register size")
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError("duplicate stored register")
+                    result[key] = value
+                return result
+            registers = json.loads(raw, object_pairs_hook=unique)
             if (type(registers) is not dict or len(registers) > MAX_LOCAL_REGISTERS
                     or any(type(name) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,15}", name, re.ASCII)
                            or type(value) is not int or abs(value) > MAX_ABS_OPERAND
                            for name, value in registers.items())):
                 raise ValueError("invalid stored registers")
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, RecursionError) as exc:
             # A malformed database must never be reinterpreted as empty state.
             raise RuntimeError("Corrupt SQLite reference register state") from exc
         return float(row[1]), int(row[2]), registers
