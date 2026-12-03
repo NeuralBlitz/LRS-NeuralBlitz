@@ -70,9 +70,9 @@ def init_audit(connection: sqlite3.Connection) -> None:
             "WHERE type='table' AND name='reference_audit'"
         ).fetchone() is not None
         schema_marker = connection.execute("PRAGMA user_version").fetchone()[0]
-        if schema_marker not in (0, 1):
+        if schema_marker not in (0, 1, 2):
             raise AuditIntegrityError("Unsupported reference audit schema marker")
-        if schema_marker == 1 and not existed:
+        if schema_marker in (1, 2) and not existed:
             raise AuditIntegrityError("Previously initialized audit table missing")
         connection.execute(
             """
@@ -99,7 +99,10 @@ def init_audit(connection: sqlite3.Connection) -> None:
         # the server starts accepting mutations. Unkeyed hashes still cannot
         # detect a fully recomputed chain or untrusted local database admin.
         verify_audit(connection)
-        connection.execute("PRAGMA user_version=1")
+        # Preserve the owner-aware store marker; this verifier does not
+        # perform ownership schema migration or downgrade a newer database.
+        if schema_marker == 0:
+            connection.execute("PRAGMA user_version=1")
         connection.commit()
     except BaseException:
         connection.rollback()
