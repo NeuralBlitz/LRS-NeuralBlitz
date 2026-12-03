@@ -190,9 +190,12 @@ def _session_owner(request: Request) -> str | None:
 
 
 def _session_failure(exc: SessionFault) -> JSONResponse:
+    headers = {"Cache-Control": "no-store"}
+    if exc.status == 503 and exc.code == "reference_storage_busy":
+        headers["Retry-After"] = "1"
     return JSONResponse(
         status_code=exc.status,
-        headers={"Cache-Control": "no-store"},
+        headers=headers,
         content={"ok": False, "error": {"code": exc.code}},
     )
 
