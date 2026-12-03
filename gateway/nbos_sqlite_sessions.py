@@ -27,7 +27,7 @@ from gateway.nbos_sessions import (
     MAX_TTL_SECONDS, MIN_TTL_SECONDS, SessionFault,
 )
 from gateway.nbos_sqlite_audit import (
-    AuditCapacityError, append_audit, init_audit,
+    AuditCapacityError, AuditIntegrityError, append_audit, init_audit,
 )
 
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{24}", re.ASCII)
@@ -84,6 +84,9 @@ class SQLiteSessionStore:
         self.path = path
         self._clock = clock
         with closing(self._connect()) as connection:
+            # Reject unsupported formats before changing journal mode or DDL.
+            if connection.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2):
+                raise AuditIntegrityError("Unsupported reference audit schema marker")
             mode = self._enable_wal(connection)
             if str(mode).lower() != "wal":
                 raise RuntimeError("SQLite WAL journal is unavailable")
