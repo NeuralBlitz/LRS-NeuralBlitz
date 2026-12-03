@@ -9,7 +9,7 @@ from contextvars import copy_context
 from threading import BoundedSemaphore, Event, Lock
 
 
-class StorageBusy(Exception):
+class StorageBusy(RuntimeError):
     """No capacity available for another storage operation."""
 
 
@@ -41,7 +41,7 @@ class StorageWorkers:
     async def run(self, operation, *args):
         with self._state_lock:
             if self._draining:
-                raise RuntimeError("Reference storage workers are draining")
+                raise StorageBusy("Reference storage workers are draining")
             if not self._slots.acquire(blocking=False):
                 raise StorageBusy("Reference storage capacity exceeded")
             self._outstanding += 1
