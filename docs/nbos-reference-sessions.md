@@ -124,7 +124,14 @@ This is service-level session isolation within one trusted host, not enterprise
 tenant isolation, federated user identity, distributed authorization or a
 production security certification. The new regression suite includes both stores,
 legacy-schema migration, restart persistence and ASGI identity-header spoofing;
-executable and combined CI validation remain pending.
+all four committed methods passed locally; combined CI and live TCP validation remain pending.
+
+Local evidence at `b52376c2494133e53c6f60f6b30172e788f3dbc1`: Python 3.13.5,
+SQLite 3.46.1, FastAPI 0.128.2 and HTTPX 0.28.1 on Linux. Three storage
+methods passed in 0.053 seconds; the complete four-method ownership suite,
+including actual in-process ASGI requests, passed in 0.243 seconds. All eight
+local Python source/test files used in this suite were matched to their remote
+Git blob hashes. No full repository or reverse-proxy certification is implied.
 
 ```sh
 python -m unittest discover -s tests -p 'test_nbos_session_ownership.py' -v
