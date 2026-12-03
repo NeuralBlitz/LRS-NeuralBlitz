@@ -1,0 +1,50 @@
+name: Gateway dependency inventory
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'gateway/requirements-pinned.txt'
+      - 'gateway/requirements-checkpoint-signing.txt'
+      - '.github/workflows/gateway-dependency-inventory.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'gateway/requirements-pinned.txt'
+      - 'gateway/requirements-checkpoint-signing.txt'
+      - '.github/workflows/gateway-dependency-inventory.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install and verify isolated pinned environment
+        run: |
+          python -m venv .inventory-venv
+          .inventory-venv/bin/python -m pip install --disable-pip-version-check -r gateway/requirements-pinned.txt -r gateway/requirements-checkpoint-signing.txt
+          .inventory-venv/bin/python -m pip check
+      - name: Record environment inventory
+        run: |
+          mkdir -p inventory
+          .inventory-venv/bin/python -m pip inspect > inventory/pip-inspect.json
+          .inventory-venv/bin/python -m pip list --format=json > inventory/pip-list.json
+          .inventory-venv/bin/python --version > inventory/python-version.txt
+          git rev-parse HEAD > inventory/revision.txt
+          sha256sum gateway/requirements-pinned.txt gateway/requirements-checkpoint-signing.txt > inventory/requirements.sha256
+          (cd inventory && sha256sum pip-inspect.json pip-list.json python-version.txt revision.txt requirements.sha256 > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gateway-dependency-inventory
+          path: inventory/
+          if-no-files-found: error
+          retention-days: 14
