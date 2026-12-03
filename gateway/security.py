@@ -145,6 +145,15 @@ class GatewayAuthMiddleware:
             value for name, value in scope.get("headers", [])
             if name.lower() == b"content-length"
         ]
+        transfers = [value for name, value in scope.get("headers", [])
+                     if name.lower() == b"transfer-encoding"]
+        if lengths and transfers:
+            response = JSONResponse(
+                {"detail": "Ambiguous HTTP request framing"}, status_code=400,
+                headers={"Cache-Control": "no-store"},
+            )
+            await response(scope, receive, send)
+            return
         if len(lengths) > 1:
             response = JSONResponse(
                 {"detail": "Invalid Content-Length headers"},
