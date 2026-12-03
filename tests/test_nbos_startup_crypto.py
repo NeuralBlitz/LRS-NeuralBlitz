@@ -22,7 +22,7 @@ class StartupCryptoTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(temporary.name).resolve()
         state, trust = root / 'state', root / 'trust'
         state.mkdir(mode=0o700)
         trust.mkdir(mode=0o700)
@@ -36,13 +36,13 @@ class StartupCryptoTests(unittest.TestCase):
             db.commit()
             init_audit(db)
             db.execute('BEGIN IMMEDIATE')
-            append_audit(db, 'session-a', 'create', 0, 1000)
+            append_audit(db, 'aaaaaaaaaaaaaaaaaaaaaaaa', 'create', 0, 1000)
             db.commit()
             with closing(sqlite3.connect(self.old)) as old:
                 db.backup(old)
             self.old.chmod(0o600)
             db.execute('BEGIN IMMEDIATE')
-            append_audit(db, 'session-b', 'create', 0, 2000)
+            append_audit(db, 'bbbbbbbbbbbbbbbbbbbbbbbb', 'create', 0, 2000)
             db.commit()
         create_checkpoint(str(self.db), str(self.cp))
         with patch.dict(os.environ, {'LRS_NBOS_CHECKPOINT_KEY_PASSPHRASE': 'isolated-regression-test-only'}):
@@ -61,7 +61,7 @@ class StartupCryptoTests(unittest.TestCase):
     def test_append_after_checkpoint(self):
         with closing(sqlite3.connect(self.db)) as db:
             db.execute('BEGIN IMMEDIATE')
-            append_audit(db, 'session-c', 'create', 0, 3000)
+            append_audit(db, 'cccccccccccccccccccccccc', 'create', 0, 3000)
             db.commit()
         self.assertTrue(verify_startup_integrity(self.env))
 

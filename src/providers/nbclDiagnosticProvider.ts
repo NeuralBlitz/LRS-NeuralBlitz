@@ -46,7 +46,7 @@ export class NBCLDiagnosticProvider {
         // Check for command syntax
         if (trimmed.startsWith('/')) {
             // Validate command structure
-            const commandMatch = trimmed.match(/^\/(\w+(?:\.\w+)?)(?:\s+|$)/);
+            const commandMatch = trimmed.match(/^\/(\w+(?:\.\w+)*)(?:\s+|$)/);
             if (!commandMatch) {
                 const range = new vscode.Range(
                     lineIndex,
@@ -63,42 +63,37 @@ export class NBCLDiagnosticProvider {
                 );
             }
 
-            // Check for unclosed JSON payloads
-            const openBraces = (line.match(/\{/g) || []).length;
-            const closeBraces = (line.match(/\}/g) || []).length;
-            if (openBraces !== closeBraces) {
-                const range = new vscode.Range(
-                    lineIndex,
-                    line.indexOf('{'),
-                    lineIndex,
-                    line.length
-                );
-                diagnostics.push(
-                    new vscode.Diagnostic(
-                        range,
-                        'Unclosed JSON object',
-                        vscode.DiagnosticSeverity.Error
-                    )
-                );
+            // Lexical balance only: braces inside quoted arguments are literal.
+            const openings: number[] = [];
+            let quote = '';
+            let quoteStart = 0;
+            let escaped = false;
+            for (let i = 0; i < line.length; i++) {
+                const char = line[i];
+                if (quote) {
+                    if (escaped) escaped = false;
+                    else if (char === '\\') escaped = true;
+                    else if (char === quote) quote = '';
+                    continue;
+                }
+                if (char === '"' || char === "'") {
+                    quote = char;
+                    quoteStart = i;
+                } else if (char === '{') {
+                    openings.push(i);
+                } else if (char === '}') {
+                    if (openings.length) openings.pop();
+                    else diagnostics.push(new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, i, lineIndex, i + 1),
+                        'Unexpected closing brace', vscode.DiagnosticSeverity.Error));
+                }
             }
-
-            // Check for unclosed quotes
-            const quoteMatches = line.match(/"/g);
-            if (quoteMatches && quoteMatches.length % 2 !== 0) {
-                const range = new vscode.Range(
-                    lineIndex,
-                    line.lastIndexOf('"'),
-                    lineIndex,
-                    line.length
-                );
-                diagnostics.push(
-                    new vscode.Diagnostic(
-                        range,
-                        'Unclosed string',
-                        vscode.DiagnosticSeverity.Error
-                    )
-                );
-            }
+            if (openings.length) diagnostics.push(new vscode.Diagnostic(
+                new vscode.Range(lineIndex, openings[0], lineIndex, line.length),
+                'Unclosed JSON object', vscode.DiagnosticSeverity.Error));
+            if (quote) diagnostics.push(new vscode.Diagnostic(
+                new vscode.Range(lineIndex, quoteStart, lineIndex, line.length),
+                'Unclosed string', vscode.DiagnosticSeverity.Error));
 
             // Check for deprecated commands
             const deprecatedCommands = [
@@ -107,7 +102,7 @@ export class NBCLDiagnosticProvider {
             ];
             
             for (const deprecated of deprecatedCommands) {
-                if (trimmed.startsWith(deprecated)) {
+                if (commandMatch && '/' + commandMatch[1] === deprecated) {
                     const range = new vscode.Range(
                         lineIndex,
                         line.indexOf(deprecated),

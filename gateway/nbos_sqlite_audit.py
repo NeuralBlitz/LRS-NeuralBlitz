@@ -19,6 +19,7 @@ AUDIT_LIMIT = 100_000
 GENESIS = "0" * 64
 EVENT_TYPES = frozenset(("create", "execute", "revoke", "expire", "import_existing"))
 _HASH = re.compile(r"[0-9a-f]{64}", re.ASCII)
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{24}", re.ASCII)
 
 
 class AuditIntegrityError(RuntimeError):
@@ -91,8 +92,10 @@ def init_audit(connection: sqlite3.Connection) -> None:
         if not existed:
             rows = connection.execute(
                 "SELECT session_id, version FROM reference_sessions ORDER BY session_id"
-            ).fetchall()
-            for identifier, version in rows:
+            )
+            for count, (identifier, version) in enumerate(rows, start=1):
+                if count > AUDIT_LIMIT:
+                    raise AuditCapacityError("Reference session audit capacity exhausted")
                 append_audit(
                     connection, identifier, "import_existing", version, 0
                 )
@@ -117,7 +120,8 @@ def append_audit(
     """Append inside caller's open SQL transaction, never commit separately."""
     if not connection.in_transaction:
         raise AuditIntegrityError("Audit append requires an active transaction")
-    if (action not in EVENT_TYPES or
+    if (type(identifier) is not str or not _SESSION_ID.fullmatch(identifier) or
+        action not in EVENT_TYPES or
         type(version) is not int or version < 0 or
         type(timestamp_ms) is not int or timestamp_ms < 0):
         raise ValueError("Invalid reference audit event")

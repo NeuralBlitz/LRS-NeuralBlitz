@@ -10,27 +10,34 @@ export class CKCompletionProvider implements vscode.CompletionItemProvider {
         token: vscode.CancellationToken,
         context: vscode.CompletionContext
     ): Promise<vscode.CompletionItem[]> {
+        if (token.isCancellationRequested) return [];
         const lineText = document.lineAt(position).text.substring(0, position.character);
         const items: vscode.CompletionItem[] = [];
 
         // Check if we're completing a CK reference (e.g., /apply Causa/...)
-        const applyMatch = lineText.match(/\/apply\s+([A-Za-z]*)\/?$/);
+        const applyMatch = lineText.match(/^\s*\/apply\s+([A-Za-z]*)$/);
         if (applyMatch) {
             const partialFamily = applyMatch[1];
-            return this.provideCKCompletions(partialFamily);
+            const completions = await this.provideCKCompletions(partialFamily);
+            if (token.isCancellationRequested) return [];
+            for (const item of completions) item.range = new vscode.Range(position.line, position.character - partialFamily.length, position.line, position.character);
+            return completions;
         }
 
         // Check for CK family completion after "/apply "
-        if (lineText.match(/\/apply\s*$/)) {
+        if (lineText.match(/^\s*\/apply\s+$/)) {
             return this.provideCKFamilies();
         }
 
         // Check for specific CK completion after family/
-        const familyMatch = lineText.match(/\/apply\s+([A-Za-z]+)\/([A-Za-z0-9_]*)$/);
+        const familyMatch = lineText.match(/^\s*\/apply\s+([A-Za-z]+)\/([A-Za-z0-9_]*)$/);
         if (familyMatch) {
             const family = familyMatch[1];
             const partialName = familyMatch[2];
-            return this.provideCKInFamily(family, partialName);
+            const completions = await this.provideCKInFamily(family, partialName);
+            if (token.isCancellationRequested) return [];
+            for (const item of completions) item.range = new vscode.Range(position.line, position.character - partialName.length, position.line, position.character);
+            return completions;
         }
 
         return items;
