@@ -130,9 +130,8 @@ export class NBCLCommands {
             ignoreFocusOut: true
         });
         if (token === undefined) return; // Cancelled, preserve existing secret.
-        if (!token.trim() || token.includes(String.fromCharCode(10)) ||
-            token.includes(String.fromCharCode(13))) {
-            vscode.window.showWarningMessage('Provide a non-empty single-line NBOS token');
+        if (!token || token.length > 512 || !Array.from(token).every(char => char.charCodeAt(0) >= 33 && char.charCodeAt(0) <= 126)) {
+            vscode.window.showWarningMessage('Provide a non-empty printable ASCII NBOS token without spaces (maximum 512 characters)');
             return;
         }
         try {
