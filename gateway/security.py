@@ -10,6 +10,7 @@ import hmac
 import os
 from fastapi.responses import JSONResponse
 from gateway.request_admission import RequestAdmission
+from gateway.request_telemetry import RequestTelemetry
 from gateway.service_identity import (
     REGISTRY_ENV, PRINCIPAL_SCOPE_KEY, parse_registry, authenticate_service, permits,
 )
@@ -33,8 +34,14 @@ class GatewayAuthMiddleware:
     def __init__(self, app):
         self.app = app
         self._admission = RequestAdmission()
+        self._telemetry = RequestTelemetry(
+            log_requests=os.environ.get("LRS_GATEWAY_REQUEST_LOGGING") == "1"
+        )
 
     async def __call__(self, scope, receive, send):
+        return await self._telemetry.observe(self._handle, scope, receive, send)
+
+    async def _handle(self, scope, receive, send):
         scope_type = scope.get("type")
         if scope_type not in ("http", "websocket"):
             return await self.app(scope, receive, send)
