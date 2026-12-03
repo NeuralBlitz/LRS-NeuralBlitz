@@ -85,6 +85,35 @@ class SignedCheckpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(proof2["current_events"], 3)
         self.assertTrue(proof2["signature_verified"])
 
+    async def test_verification_uses_only_the_authenticated_checkpoint_record(self):
+        await self.make_signed()
+        from gateway import nbos_signed_checkpoint as signer
+        from gateway import nbos_sqlite_checkpoint as checkpoint_module
+        original = checkpoint_module._read_checkpoint
+        with patch.object(signer, "_read_checkpoint", wraps=original) as signed_read:
+            with patch.object(checkpoint_module, "_read_checkpoint",
+                              side_effect=AssertionError("unexpected second read")):
+                proof = verify_signed_checkpoint(
+                    self.db, self.cp, self.public, self.sig
+                )
+        self.assertTrue(proof["signature_verified"])
+        self.assertEqual(signed_read.call_count, 1)
+
+    async def test_signing_checks_the_same_record_it_signs(self):
+        await self.make_signed()
+        from gateway import nbos_signed_checkpoint as signer
+        from gateway import nbos_sqlite_checkpoint as checkpoint_module
+        original = checkpoint_module._read_checkpoint
+        with patch.object(signer, "_read_checkpoint", wraps=original) as signed_read:
+            with patch.object(checkpoint_module, "_read_checkpoint",
+                              side_effect=AssertionError("unexpected second read")):
+                result = sign_checkpoint(
+                    self.db, self.cp, self.private,
+                    str(self.custody / "second.sig.json"),
+                )
+        self.assertTrue(result["ok"])
+        self.assertEqual(signed_read.call_count, 1)
+
     async def test_tampered_checkpoint_rejected_even_when_database_matches_forgery(self):
         await self.make_signed()
         record = json.loads(Path(self.cp).read_text(encoding="ascii"))
