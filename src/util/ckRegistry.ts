@@ -361,9 +361,15 @@ export class CKRegistry {
         });
     }
 
+    private copyCK(ck: CKInfo): CKInfo {
+        return { ...ck, inputs: { ...ck.inputs }, outputs: { ...ck.outputs },
+            riskFactors: [...ck.riskFactors], veritasInvariants: [...ck.veritasInvariants],
+            governance: { ...ck.governance } };
+    }
+
     registerCK(ck: CKInfo): void {
         const key = `${ck.family}/${ck.name}`;
-        this.cks.set(key, ck);
+        this.cks.set(key, this.copyCK(ck));
         this.families.add(ck.family);
     }
 
@@ -375,14 +381,15 @@ export class CKRegistry {
         const result: CKInfo[] = [];
         for (const ck of this.cks.values()) {
             if (ck.family === family) {
-                result.push(ck);
+                result.push(this.copyCK(ck));
             }
         }
         return result.sort((a, b) => a.name.localeCompare(b.name));
     }
 
     async getCK(family: string, name: string): Promise<CKInfo | undefined> {
-        return this.cks.get(`${family}/${name}`);
+        const ck = this.cks.get(`${family}/${name}`);
+        return ck ? this.copyCK(ck) : undefined;
     }
 
     async getFamilyDescription(family: string): Promise<string> {
@@ -413,7 +420,7 @@ export class CKRegistry {
                 ck.intent.toLowerCase().includes(lowerQuery) ||
                 ck.family.toLowerCase().includes(lowerQuery)
             ) {
-                results.push(ck);
+                results.push(this.copyCK(ck));
             }
         }
         
