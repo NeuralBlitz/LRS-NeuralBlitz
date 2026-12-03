@@ -91,8 +91,10 @@ def init_audit(connection: sqlite3.Connection) -> None:
         if not existed:
             rows = connection.execute(
                 "SELECT session_id, version FROM reference_sessions ORDER BY session_id"
-            ).fetchall()
-            for identifier, version in rows:
+            )
+            for count, (identifier, version) in enumerate(rows, start=1):
+                if count > AUDIT_LIMIT:
+                    raise AuditCapacityError("Reference session audit capacity exhausted")
                 append_audit(
                     connection, identifier, "import_existing", version, 0
                 )
