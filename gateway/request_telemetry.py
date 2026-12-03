@@ -34,6 +34,8 @@ class RequestTelemetry:
         if scope.get("type") != "http":
             return await app(scope, receive, send)
         request_id = uuid4().hex
+        scope = dict(scope)
+        scope["lrs.request_id"] = request_id
         started = time.monotonic_ns()
         status = None
         complete = False
