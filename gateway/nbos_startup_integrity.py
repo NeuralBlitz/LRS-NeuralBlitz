@@ -12,14 +12,18 @@ SQLITE_PATH = "LRS_NBOS_REFERENCE_SQLITE_PATH"
 CHECKPOINT = "LRS_NBOS_STARTUP_CHECKPOINT"
 PUBLIC_KEY = "LRS_NBOS_STARTUP_PUBLIC_KEY"
 SIGNATURE = "LRS_NBOS_STARTUP_SIGNATURE"
+REQUIRED = "LRS_NBOS_STARTUP_INTEGRITY_REQUIRED"
 TRUST_INPUTS = (CHECKPOINT, PUBLIC_KEY, SIGNATURE)
 
 
 def verify_startup_integrity(env: Mapping[str, str]) -> bool:
     """Fail closed on any partial or invalid protected-mode configuration."""
-    if not any(name in env for name in TRUST_INPUTS):
-        return False
     try:
+        required = env.get(REQUIRED, "0")
+        if required not in ("0", "1"):
+            raise ValueError("Invalid integrity enforcement flag")
+        if required == "0" and not any(name in env for name in TRUST_INPUTS):
+            return False
         names = (SQLITE_PATH, *TRUST_INPUTS)
         if not all(env.get(name) and os.path.isabs(env[name]) for name in names):
             raise ValueError("Incomplete trust configuration")
