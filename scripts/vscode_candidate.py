@@ -9,6 +9,7 @@ import argparse
 import json
 from pathlib import Path
 import shutil
+import stat
 import sys
 import zipfile
 
@@ -67,6 +68,11 @@ def verify_candidate(vsix: Path) -> None:
         raise ValueError("VSIX candidate missing")
     with zipfile.ZipFile(vsix) as archive:
         names = set(archive.namelist())
+        for entry in archive.infolist():
+            if entry.create_system == 3:
+                kind = stat.S_IFMT(entry.external_attr >> 16)
+                if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise ValueError("Unsupported VSIX entry type")
         if archive.testzip() is not None:
             raise ValueError("VSIX contains a corrupt archive entry")
 
