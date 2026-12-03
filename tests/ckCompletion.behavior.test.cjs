@@ -1,0 +1,28 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const test=require('node:test');
+const vm=require('node:vm');
+const ts=require('typescript');
+const code=fs.readFileSync(path.join(__dirname,'../src/providers/ckCompletionProvider.ts'),'utf8');
+const compiled=ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},reportDiagnostics:true});
+assert.equal((compiled.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
+const exportsObject={};
+const vscode={CompletionItem:class {constructor(label,kind){this.label=label;this.kind=kind;}},CompletionItemKind:{Module:1,Function:2},MarkdownString:class {constructor(value){this.value=value;}},Range:class {constructor(a,b,c,d){this.start={line:a,character:b};this.end={line:c,character:d};}}};
+vm.runInNewContext(compiled.outputText,{exports:exportsObject,require(name){if(name==='vscode')return vscode;throw Error('Unexpected import '+name);}});
+test('family separator switches to kernel completion and replaces only partial name',async()=>{
+const registry={getFamilies:async()=>['Causa'],getFamilyDescription:async()=>'',getCKsInFamily:async()=>[{name:'CounterfactualPlannerCK',version:'1',intent:'fixture'}]};
+const provider=new exportsObject.CKCompletionProvider(registry);
+const complete=(text,cancelled=false)=>provider.provideCompletionItems({lineAt:()=>({text})},{line:0,character:text.length},{isCancellationRequested:cancelled},{});
+const family=await complete('/apply Cau');
+assert.equal(family[0].insertText,'Causa/');
+assert.equal(family[0].range.start.character,7);
+const kernel=await complete('/apply Causa/');
+assert.equal(kernel[0].label,'CounterfactualPlannerCK');
+assert.equal(kernel[0].range.start.character,13);
+const partial=await complete('/apply Causa/Count');
+assert.equal(partial[0].range.start.character,13);
+assert.equal((await complete('# /apply Causa/')).length,0);
+assert.equal((await complete('/apply Causa/',true)).length,0);
+});
