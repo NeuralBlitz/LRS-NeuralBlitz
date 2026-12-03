@@ -19,6 +19,7 @@ import sqlite3
 import stat
 import time
 from typing import Callable
+from urllib.parse import quote
 
 from gateway.nbcl_subset import MAX_ABS_OPERAND, MAX_LOCAL_REGISTERS, SubsetSyntaxError, run_program
 from gateway.storage_workers import SQLITE_WORKERS, StorageBusy
@@ -65,7 +66,7 @@ class SQLiteSessionStore:
         if not hasattr(os, "O_NOFOLLOW"):
             raise ValueError("SQLite session storage requires no-follow file support")
 
-        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
         if hasattr(os, "O_CLOEXEC"):
             flags |= os.O_CLOEXEC
         fd = os.open(path, flags, 0o600)
@@ -152,10 +153,15 @@ class SQLiteSessionStore:
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
-            self.path, timeout=5, isolation_level=None
+            "file:" + quote(self.path, safe="/") + "?mode=rw",
+            uri=True, timeout=5, isolation_level=None
         )
-        connection.execute("PRAGMA busy_timeout=5000")
-        connection.execute("PRAGMA synchronous=FULL")
+        try:
+            connection.execute("PRAGMA busy_timeout=5000")
+            connection.execute("PRAGMA synchronous=FULL")
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
     @staticmethod
@@ -194,16 +200,29 @@ class SQLiteSessionStore:
         ):
             raise SessionFault(404, "session_unavailable")
         try:
-            registers = json.loads(row[3])
+            raw = row[3]
+            if type(raw) is not str or len(raw) > 1024:
+                raise ValueError("invalid stored register size")
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError("duplicate stored register")
+                    result[key] = value
+                return result
+            registers = json.loads(raw, object_pairs_hook=unique)
             if (type(registers) is not dict or len(registers) > MAX_LOCAL_REGISTERS
                     or any(type(name) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,15}", name, re.ASCII)
                            or type(value) is not int or abs(value) > MAX_ABS_OPERAND
                            for name, value in registers.items())):
                 raise ValueError("invalid stored registers")
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, RecursionError) as exc:
             # A malformed database must never be reinterpreted as empty state.
             raise RuntimeError("Corrupt SQLite reference register state") from exc
-        return float(row[1]), int(row[2]), registers
+        if (type(row[1]) not in (int, float) or not math.isfinite(row[1])
+                or type(row[2]) is not int or row[2] < 0):
+            raise RuntimeError("Corrupt SQLite reference session metadata")
+        return float(row[1]), row[2], registers
 
     def _run_transaction(self, operation):
         with closing(self._connect()) as connection:
@@ -268,10 +287,11 @@ class SQLiteSessionStore:
     def _inspect(self, identifier: str, secret: str, owner: str | None = None):
         def inspect(connection):
             now = self._clock()
-            self._prune(connection, now)
             deadline, version, registers = self._authorized(
                 connection, identifier, secret, owner
             )
+            if deadline <= now:
+                raise SessionFault(404, "session_unavailable")
             return {
                 "session_id": identifier,
                 "version": version,
@@ -279,7 +299,13 @@ class SQLiteSessionStore:
                 "expires_in_seconds": max(1, math.ceil(deadline - now)),
             }
 
-        return self._run_transaction(inspect)
+        with closing(self._connect()) as connection:
+            connection.execute("PRAGMA query_only=ON")
+            connection.execute("BEGIN")
+            try:
+                return inspect(connection)
+            finally:
+                connection.rollback()
 
     def _execute(
         self, identifier: str, secret: str, source: str,
