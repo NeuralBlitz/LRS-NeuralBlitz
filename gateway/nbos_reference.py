@@ -7,6 +7,7 @@ offers debugger operations. Discovery advertises only tested methods.
 """
 
 import os
+import re
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from gateway.security import GatewayAuthMiddleware
@@ -175,12 +176,9 @@ def _session_token(request: Request) -> str:
         value for name, value in request.scope.get("headers", [])
         if name.lower() == b"x-nbos-session-token"
     ]
-    if len(tokens) != 1:
+    if len(tokens) != 1 or not re.fullmatch(rb"[A-Za-z0-9_-]{43}", tokens[0]):
         return ""
-    try:
-        return tokens[0].decode("ascii")
-    except UnicodeDecodeError:
-        return ""
+    return tokens[0].decode("ascii")
 
 
 def _session_owner(request: Request) -> str | None:
