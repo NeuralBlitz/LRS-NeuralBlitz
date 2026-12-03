@@ -10,7 +10,6 @@ import hmac
 import json
 import re
 from types import MappingProxyType
-from types import MappingProxyType
 
 REGISTRY_ENV = "LRS_GATEWAY_SERVICE_IDENTITIES"
 PRINCIPAL_SCOPE_KEY = "lrs.authenticated_service"
@@ -29,7 +28,7 @@ ROUTES = MappingProxyType({
     ("POST", "/api/cognitive/analyze"): "analyze",
     ("POST", "/api/multi-agent/execute-workflow"): "workflow",
     ("POST", "/sessions"): "session.create",
-}))
+})
 CAPABILITIES = frozenset(ROUTES.values()) | {
     "session.read", "session.execute", "session.revoke",
 }
