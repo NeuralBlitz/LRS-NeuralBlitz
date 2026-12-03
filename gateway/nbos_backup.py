@@ -5,12 +5,16 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import math
+import time
 from urllib.parse import quote
 
 from gateway.nbos_sqlite_audit import AuditIntegrityError, verify_audit
 
 
-def backup(database, output):
+def backup(database, output, *, copy_timeout=30.0):
+    if type(copy_timeout) not in (int, float) or not math.isfinite(copy_timeout) or copy_timeout <= 0:
+        raise ValueError("Invalid backup copy timeout")
     source, destination = Path(database), Path(output)
     if not source.is_absolute() or not destination.is_absolute():
         raise ValueError("Absolute paths required")
@@ -31,7 +35,11 @@ def backup(database, output):
         uri = "file:" + quote(str(source), safe="/") + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=5)) as src:
             with closing(sqlite3.connect(destination, timeout=5)) as dst:
-                src.backup(dst)
+                deadline = time.monotonic() + copy_timeout
+                def progress(status, remaining, total):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("SQLite backup copy deadline exceeded")
+                src.backup(dst, pages=128, progress=progress, sleep=0.05)
                 if dst.execute("PRAGMA journal_mode=DELETE").fetchone()[0].lower() != "delete":
                     raise AuditIntegrityError("Cannot finalize standalone backup")
                 if dst.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
