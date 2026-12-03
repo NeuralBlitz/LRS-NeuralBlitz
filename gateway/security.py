@@ -73,7 +73,7 @@ class GatewayAuthMiddleware:
             configured = (
                 32 <= len(token) <= 512
                 and token.isascii()
-                and not any(c.isspace() for c in token)
+                and all(33 <= ord(c) <= 126 for c in token)
             )
             authorized = configured and len(supplied) == 1 and hmac.compare_digest(
                 supplied[0], b"Bearer " + token.encode("ascii")
