@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 
 from gateway.nbos_sqlite_checkpoint import (
     CheckpointError, _absolute_path, _read_checkpoint, _unique_keys,
-    verify_checkpoint,
+    verify_checkpoint_record,
 )
 
 SIGNATURE_FORMAT = "nbos-reference-audit-signature/ed25519-v1"
@@ -189,8 +189,8 @@ def sign_checkpoint(
         raise SignatureError("Signature must be outside database directory")
     _private_parent(signed_path)
     # The checkpoint is already verified against the full existing journal.
-    verify_checkpoint(database, checkpoint)
     record = _read_checkpoint(checkpoint, db)
+    verify_checkpoint_record(db, record)
     key = _load_private(private_key, db)
     message = _DOMAIN + _canonical_checkpoint(record)
     signature = key.sign(message)
@@ -238,7 +238,7 @@ def verify_signed_checkpoint(
         public.verify(signature, _DOMAIN + _canonical_checkpoint(record))
     except (InvalidSignature, ValueError) as exc:
         raise SignatureError("Checkpoint signature invalid") from exc
-    verified = verify_checkpoint(database, checkpoint)
+    verified = verify_checkpoint_record(db, record)
     return {**verified, "signature_verified": True,
             "public_key_sha256": _fingerprint(public)}
 

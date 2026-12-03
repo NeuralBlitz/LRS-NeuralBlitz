@@ -30,6 +30,7 @@ Return to the [main README](../README.md) for the verified product scope. The or
 - [SQLite session mutation journal](nbos-sqlite-audit.md) — transaction-coupled metadata-only hash chain, offline verifier, and explicit limits on local tamper detection
 - [Independently retained audit checkpoints](nbos-audit-checkpoints.md) — manual owner-only handoff and prefix verification to detect journal rollback and consistent rehash; custody remains external
 - [Offline Ed25519 checkpoint signatures](nbos-signed-checkpoints.md) — encrypted private-key generation, detached signatures and verification using explicitly trusted public keys; no automatic key publication
+- [Signed-checkpoint startup integrity](nbos-startup-integrity.md) — opt-in or explicitly mandatory verification before local session initialization; executable validation pending
 - [Language asset boundaries](vscode-extension-language-assets.md) — provisional ReflexælLang / LoN grammar support
 - [VS Code webview security](vscode-webview-security.md) — tested text escaping and webview script restrictions
 - [VSIX candidate packaging](vscode-candidate-packaging.md) — allowlisted bundle, artifact checksums, and no-publish boundary

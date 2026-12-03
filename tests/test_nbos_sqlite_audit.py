@@ -190,6 +190,38 @@ class SQLiteAuditTests(unittest.IsolatedAsyncioTestCase):
             (await restored.inspect(sid, token))["registers"], {"x": 12}
         )
 
+    def test_wal_activation_retries_busy_but_not_other_errors(self):
+        from unittest.mock import Mock
+        connection = Mock()
+        busy = sqlite3.OperationalError("database is locked")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        cursor = Mock()
+        cursor.fetchone.return_value = ("wal",)
+        connection.execute.side_effect = [busy, busy, cursor]
+        with patch("gateway.nbos_sqlite_sessions.time.sleep") as sleep:
+            self.assertEqual(SQLiteSessionStore._enable_wal(connection), "wal")
+        self.assertEqual(connection.execute.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        corrupt = sqlite3.OperationalError("corrupt")
+        corrupt.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        connection.reset_mock()
+        connection.execute.side_effect = corrupt
+        with self.assertRaises(sqlite3.OperationalError):
+            SQLiteSessionStore._enable_wal(connection)
+        self.assertEqual(connection.execute.call_count, 1)
+
+    def test_wal_activation_fails_when_retry_budget_expires(self):
+        from unittest.mock import Mock
+        connection = Mock()
+        busy = sqlite3.OperationalError("database is locked")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        connection.execute.side_effect = busy
+        with patch("gateway.nbos_sqlite_sessions.time.monotonic",
+                   side_effect=[10.0, 15.0]):
+            with self.assertRaises(sqlite3.OperationalError):
+                SQLiteSessionStore._enable_wal(connection)
+        self.assertEqual(connection.execute.call_count, 1)
+
     async def test_two_processes_import_legacy_state_exactly_once(self):
         # Both processes initialize the same pre-audit SQLite DB
         # concurrently. Schema detection must occur under BEGIN IMMEDIATE.
@@ -226,10 +258,27 @@ class SQLiteAuditTests(unittest.IsolatedAsyncioTestCase):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            out, err = await asyncio.wait_for(child.communicate(), timeout=15)
-            self.assertEqual(child.returncode, 0, err.decode()[-300:])
+            try:
+                out, err = await asyncio.wait_for(child.communicate(), timeout=15)
+                return child.returncode, out, err
+            finally:
+                if child.returncode is None:
+                    try:
+                        child.kill()
+                    except ProcessLookupError:
+                        pass
+                    await child.communicate()
+
+        # Collect both child results before asserting either succeeded.
+        # A failing child must not leave its sibling and pipes uncollected.
+        results = await asyncio.gather(initialize(), initialize(),
+                                       return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+            code, out, err = result
+            self.assertEqual(code, 0, err.decode()[-300:])
             self.assertEqual(out.strip(), b"initialized")
-        await asyncio.gather(initialize(), initialize())
         with sqlite3.connect(legacy) as db:
             rows = db.execute(
                 "SELECT action, version FROM reference_audit ORDER BY seq"

@@ -38,7 +38,7 @@ The lint policy starts with objective bug/security rules. It does not assert
 that the codebase is stylistically clean or type-safe beyond compilation.
 
 **Repository configuration needed:** enable `main` branch protection or a
-ruleset requiring these three job names, review approval, and current-branch
+ruleset requiring these four job names, review approval, and current-branch
 checks before merge. Workflows running do not by themselves block unreviewed
 merges; the GitHub integration may lack branch-protection administration scope.
 
