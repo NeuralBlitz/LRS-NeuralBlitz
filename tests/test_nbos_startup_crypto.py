@@ -36,13 +36,13 @@ class StartupCryptoTests(unittest.TestCase):
             db.commit()
             init_audit(db)
             db.execute('BEGIN IMMEDIATE')
-            append_audit(db, 'session-a', 'create', 0, 1000)
+            append_audit(db, 'aaaaaaaaaaaaaaaaaaaaaaaa', 'create', 0, 1000)
             db.commit()
             with closing(sqlite3.connect(self.old)) as old:
                 db.backup(old)
             self.old.chmod(0o600)
             db.execute('BEGIN IMMEDIATE')
-            append_audit(db, 'session-b', 'create', 0, 2000)
+            append_audit(db, 'bbbbbbbbbbbbbbbbbbbbbbbb', 'create', 0, 2000)
             db.commit()
         create_checkpoint(str(self.db), str(self.cp))
         with patch.dict(os.environ, {'LRS_NBOS_CHECKPOINT_KEY_PASSPHRASE': 'isolated-regression-test-only'}):
