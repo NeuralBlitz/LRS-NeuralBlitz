@@ -8,6 +8,7 @@ import sqlite3
 from urllib.parse import quote
 
 from gateway.nbos_sqlite_audit import AuditIntegrityError, verify_audit
+from gateway.nbos_sessions import MAX_ACTIVE_SESSIONS
 
 _ID = re.compile(r"[A-Za-z0-9_-]{24}", re.ASCII)
 
@@ -24,6 +25,8 @@ def reconcile(db):
                 if fingerprint in active or (action == "create" and version != 0):
                     raise AuditIntegrityError("Invalid session creation history")
                 active[fingerprint] = version
+                if len(active) > MAX_ACTIVE_SESSIONS:
+                    raise AuditIntegrityError("Journal exceeds session capacity")
             elif action == "execute":
                 if fingerprint not in active or version != active[fingerprint] + 1:
                     raise AuditIntegrityError("Invalid session version transition")
@@ -37,6 +40,8 @@ def reconcile(db):
             if type(identifier) is not str or not _ID.fullmatch(identifier) or type(version) is not int or version < 0:
                 raise AuditIntegrityError("Invalid live session metadata")
             actual[hashlib.sha256(identifier.encode("ascii")).hexdigest()] = version
+            if len(actual) > MAX_ACTIVE_SESSIONS:
+                raise AuditIntegrityError("Live table exceeds session capacity")
         if active != actual:
             raise AuditIntegrityError("Live session metadata differs from journal")
         return {"ok": True, "events": result["events"], "active_sessions": len(actual)}
