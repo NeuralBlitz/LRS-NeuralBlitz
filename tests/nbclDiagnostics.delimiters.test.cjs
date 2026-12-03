@@ -1,0 +1,24 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const test=require('node:test');
+const vm=require('node:vm');
+const ts=require('typescript');
+const compiled=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/providers/nbclDiagnosticProvider.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},reportDiagnostics:true});
+assert.equal((compiled.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
+const exportsObject={};
+const vscode={languages:{createDiagnosticCollection:()=>({})},Range:class{constructor(a,b,c,d){if(b<0||d<0)throw Error('negative range');this.start={line:a,character:b};this.end={line:c,character:d};}},Diagnostic:class{constructor(range,message,severity){Object.assign(this,{range,message,severity});}},DiagnosticSeverity:{Error:1,Warning:2}};
+vm.runInNewContext(compiled.outputText,{exports:exportsObject,require(name){if(name==='vscode')return vscode;throw Error('Unexpected import '+name);}});
+test('lexical diagnostics ignore quoted braces and correctly locate stray closing braces',()=>{
+const provider=new exportsObject.NBCLDiagnosticProvider();
+const diagnose=text=>provider.validateLine(text,0);
+assert.equal(diagnose('/apply Causa/X --payload=\'{"text":"}"}\'').length,0);
+assert.equal(diagnose('/aqm.recursion.fold').length,0);
+assert.equal(diagnose('/status --text="a\\"b"').length,0);
+const stray=diagnose('/status }');
+assert.equal(stray[0].message,'Unexpected closing brace');
+assert.equal(stray[0].range.start.character,8);
+assert.ok(diagnose('/status --text="unterminated').some(x=>x.message==='Unclosed string'));
+assert.ok(!diagnose('/old_bootstrap').some(x=>x.message.includes('deprecated')));
+});
