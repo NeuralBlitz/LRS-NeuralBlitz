@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import sqlite3
 import sys
 
 from cryptography.exceptions import InvalidSignature
@@ -24,6 +25,8 @@ from gateway.nbos_sqlite_checkpoint import (
     CheckpointError, _absolute_path, _read_checkpoint, _unique_keys,
     verify_checkpoint_record,
 )
+
+from gateway.nbos_sqlite_audit import AuditIntegrityError
 
 SIGNATURE_FORMAT = "nbos-reference-audit-signature/ed25519-v1"
 _DOMAIN = b"NBOS_REFERENCE_AUDIT_CHECKPOINT_ED25519_V1\x00"
@@ -70,7 +73,10 @@ def _read_file(path: Path, *, private: bool) -> bytes:
             or stat.S_IMODE(metadata.st_mode) != 0o600
         ):
             raise SignatureError("Private key or signature must be owner-only")
-        return stream.read(_MAX_BYTES + 1)
+        raw = stream.read(_MAX_BYTES + 1)
+    if len(raw) > _MAX_BYTES:
+        raise SignatureError("Signer input exceeds size limit")
+    return raw
 
 
 def _write_once(path: Path, data: bytes) -> None:
@@ -278,7 +284,8 @@ def main(argv=None) -> int:
                 args.database, args.checkpoint,
                 args.trusted_public_key, args.signature_file,
             )
-    except (OSError, UnicodeError, ValueError, TypeError) as exc:
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError,
+            sqlite3.Error, AuditIntegrityError) as exc:
         # Never echo paths, sensitive key material, checkpoints or programs.
         print("Signed checkpoint operation rejected: " +
               type(exc).__name__, file=sys.stderr)

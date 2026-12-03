@@ -15,12 +15,22 @@ class RequestAdmission:
         self._total_limit = total
         self._owner_limit = per_service
         self._active = 0
+        self._draining = False
         self._owners: dict[str, int] = {}
         self._lock = Lock()
 
+    def begin_drain(self) -> None:
+        with self._lock:
+            self._draining = True
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {"active": self._active, "capacity": self._total_limit,
+                    "draining": self._draining}
+
     def _acquire(self, owner: str | None) -> bool:
         with self._lock:
-            if self._active >= self._total_limit:
+            if self._draining or self._active >= self._total_limit:
                 return False
             if owner is not None and self._owners.get(owner, 0) >= self._owner_limit:
                 return False

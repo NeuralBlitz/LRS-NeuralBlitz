@@ -6,11 +6,13 @@ annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
 certifi==2026.5.20
+anyio==4.14.2
+certifi==2026.11.20
 click==8.1.8
 fastapi==0.165.0
 h11==0.16.0
 httpcore==1.0.9
-httpx==0.28.1
+httpx==0.29.0
 idna==3.17
 pydantic==2.14.4
 pydantic-core==2.50.5

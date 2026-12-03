@@ -57,9 +57,12 @@ class GatewayAuthMiddleware:
             if name.lower() == b"authorization"
         ]
         # Scoped mode never falls back to the development bearer token.
-        scoped_mode = REGISTRY_ENV in os.environ
+        required = os.environ.get("LRS_GATEWAY_SCOPED_AUTH_REQUIRED", "0")
+        scoped_mode = REGISTRY_ENV in os.environ or required == "1"
         principal = None
-        if scoped_mode:
+        if required not in ("0", "1"):
+            configured = authorized = False
+        elif scoped_mode:
             try:
                 records = parse_registry(os.environ[REGISTRY_ENV])
                 configured = True
@@ -73,7 +76,7 @@ class GatewayAuthMiddleware:
             configured = (
                 32 <= len(token) <= 512
                 and token.isascii()
-                and not any(c.isspace() for c in token)
+                and all(33 <= ord(c) <= 126 for c in token)
             )
             authorized = configured and len(supplied) == 1 and hmac.compare_digest(
                 supplied[0], b"Bearer " + token.encode("ascii")
@@ -142,6 +145,15 @@ class GatewayAuthMiddleware:
             value for name, value in scope.get("headers", [])
             if name.lower() == b"content-length"
         ]
+        transfers = [value for name, value in scope.get("headers", [])
+                     if name.lower() == b"transfer-encoding"]
+        if lengths and transfers:
+            response = JSONResponse(
+                {"detail": "Ambiguous HTTP request framing"}, status_code=400,
+                headers={"Cache-Control": "no-store"},
+            )
+            await response(scope, receive, send)
+            return
         if len(lengths) > 1:
             response = JSONResponse(
                 {"detail": "Invalid Content-Length headers"},

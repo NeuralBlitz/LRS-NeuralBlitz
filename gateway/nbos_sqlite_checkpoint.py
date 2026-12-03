@@ -167,7 +167,10 @@ def _read_checkpoint(checkpoint_path: str, db: Path) -> dict:
         raw = stream.read(_MAX_CHECKPOINT_BYTES + 1)
     if len(raw) > _MAX_CHECKPOINT_BYTES:
         raise CheckpointError("Checkpoint exceeds size limit")
-    record = json.loads(raw.decode("ascii"), object_pairs_hook=_unique_keys)
+    try:
+        record = json.loads(raw.decode("ascii"), object_pairs_hook=_unique_keys)
+    except (UnicodeError, ValueError, RecursionError):
+        raise CheckpointError("Unsupported or malformed checkpoint") from None
     if (type(record) is not dict or
         set(record) != {"format", "events", "head_hash", "created_unix_ms"} or
         record["format"] != FORMAT or

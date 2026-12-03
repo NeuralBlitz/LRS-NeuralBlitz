@@ -7,6 +7,7 @@ or an attacker recomputing a modified local chain.
 """
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import re
@@ -114,6 +115,8 @@ def append_audit(
     version: int, timestamp_ms: int,
 ) -> str:
     """Append inside caller's open SQL transaction, never commit separately."""
+    if not connection.in_transaction:
+        raise AuditIntegrityError("Audit append requires an active transaction")
     if (action not in EVENT_TYPES or
         type(version) is not int or version < 0 or
         type(timestamp_ms) is not int or timestamp_ms < 0):
@@ -188,7 +191,7 @@ def main() -> int:
         parser.error("database must use an absolute local path")
     uri = "file:" + quote(args.database, safe="/") + "?mode=ro"
     try:
-        with sqlite3.connect(uri, uri=True, timeout=5) as connection:
+        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as connection:
             summary = verify_audit(connection)
     except (sqlite3.Error, AuditIntegrityError) as error:
         # Avoid dumping arbitrary database paths or SQL row contents.

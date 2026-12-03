@@ -20,7 +20,7 @@ import stat
 import time
 from typing import Callable
 
-from gateway.nbcl_subset import SubsetSyntaxError, run_program
+from gateway.nbcl_subset import MAX_ABS_OPERAND, MAX_LOCAL_REGISTERS, SubsetSyntaxError, run_program
 from gateway.storage_workers import SQLITE_WORKERS, StorageBusy
 from gateway.nbos_sessions import (
     MAX_ACTIVE_SESSIONS, MAX_ACTIVE_SESSIONS_PER_OWNER,
@@ -85,8 +85,13 @@ class SQLiteSessionStore:
         self._clock = clock
         with closing(self._connect()) as connection:
             # Reject unsupported formats before changing journal mode or DDL.
-            if connection.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2):
+            marker = connection.execute("PRAGMA user_version").fetchone()[0]
+            if marker not in (0, 1, 2):
                 raise AuditIntegrityError("Unsupported reference audit schema marker")
+            if marker and connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reference_sessions'"
+            ).fetchone() is None:
+                raise AuditIntegrityError("Previously initialized session table missing")
             mode = self._enable_wal(connection)
             if str(mode).lower() != "wal":
                 raise RuntimeError("SQLite WAL journal is unavailable")
@@ -190,7 +195,10 @@ class SQLiteSessionStore:
             raise SessionFault(404, "session_unavailable")
         try:
             registers = json.loads(row[3])
-            if not isinstance(registers, dict):
+            if (type(registers) is not dict or len(registers) > MAX_LOCAL_REGISTERS
+                    or any(type(name) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,15}", name, re.ASCII)
+                           or type(value) is not int or abs(value) > MAX_ABS_OPERAND
+                           for name, value in registers.items())):
                 raise ValueError("invalid stored registers")
         except (TypeError, ValueError) as exc:
             # A malformed database must never be reinterpreted as empty state.
