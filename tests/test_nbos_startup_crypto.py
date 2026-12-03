@@ -89,7 +89,6 @@ class StartupCryptoTests(unittest.TestCase):
             generate_keys(str(other.with_name('other-private.pem')), str(other))
         self.reject(**{PUBLIC_KEY: str(other)})
 
-
     @unittest.skipUnless(hasattr(os, 'mkfifo'), 'POSIX FIFO support required')
     def test_nonregular_trust_inputs_do_not_block_startup(self):
         import subprocess
