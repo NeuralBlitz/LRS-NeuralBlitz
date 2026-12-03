@@ -34,12 +34,14 @@ class RequestTelemetry:
         started = time.monotonic_ns()
         status = None
         complete = False
+        expects_trailers = False
+        body_finished = False
         outcome = "incomplete"
         with self._lock:
             self._active += 1
 
         async def correlated_send(message):
-            nonlocal status, complete
+            nonlocal status, complete, expects_trailers, body_finished
             kind = message.get("type")
             if kind == "http.response.start":
                 headers = [(k, v) for k, v in message.get("headers", [])
@@ -47,10 +49,14 @@ class RequestTelemetry:
                 headers.append((b"x-request-id", request_id.encode("ascii")))
                 await send({**message, "headers": headers})
                 status = message.get("status")
+                expects_trailers = message.get("trailers", False)
             else:
                 await send(message)
                 if kind == "http.response.body" and not message.get("more_body", False):
-                    complete = status is not None
+                    body_finished = status is not None
+                    complete = body_finished and not expects_trailers
+                elif kind == "http.response.trailers" and not message.get("more_trailers", False):
+                    complete = body_finished and expects_trailers
 
         try:
             result = await app(scope, receive, correlated_send)
