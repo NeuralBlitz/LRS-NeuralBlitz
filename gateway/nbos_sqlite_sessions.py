@@ -268,10 +268,11 @@ class SQLiteSessionStore:
     def _inspect(self, identifier: str, secret: str, owner: str | None = None):
         def inspect(connection):
             now = self._clock()
-            self._prune(connection, now)
             deadline, version, registers = self._authorized(
                 connection, identifier, secret, owner
             )
+            if deadline <= now:
+                raise SessionFault(404, "session_unavailable")
             return {
                 "session_id": identifier,
                 "version": version,
@@ -279,7 +280,13 @@ class SQLiteSessionStore:
                 "expires_in_seconds": max(1, math.ceil(deadline - now)),
             }
 
-        return self._run_transaction(inspect)
+        with closing(self._connect()) as connection:
+            connection.execute("PRAGMA query_only=ON")
+            connection.execute("BEGIN")
+            try:
+                return inspect(connection)
+            finally:
+                connection.rollback()
 
     def _execute(
         self, identifier: str, secret: str, source: str,
