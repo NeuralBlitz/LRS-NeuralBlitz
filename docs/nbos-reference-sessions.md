@@ -112,11 +112,21 @@ bearer mode can access only unowned sessions, not identity-bound sessions.
 
 Deployment prerequisites: stop every old worker before upgrading the SQLite
 schema, and do not run or roll back to an older binary against this database.
-Earlier binaries ignore the owner column and do not enforce ownership. Back up
+Earlier binaries ignore the owner column and do not enforce ownership once
+running. The capacity/schema hardening upgrade sets SQLite `user_version=2`;
+previous audit-aware binaries that accept only markers 0 and 1 reject this
+marker on fresh startup. This is a compatibility guard, not a fence against
+already-running workers, arbitrary older code or direct database access. Back up
 the database consistently and allow legacy sessions to expire rather than
 reassigning them. Treat service IDs as stable, never-recycled identities; reusing
 an ID can restore access to sessions associated with that ID if the secret is
-also known. Session capacity is still global, not per-service. The existing
+also known. Session capacity remains globally bounded at 32 (per process in
+memory or per database in SQLite), with an additional fixed cap of eight active
+sessions per scoped service ID. The legacy unowned mode retains its original
+global capacity behavior. The owner cap is checked after expiry pruning, inside
+the same lock or SQL write transaction as allocation; a cap rejection returns
+HTTP 429 with `session_owner_capacity_exceeded`. Revocation and expiry release
+capacity. This is not a guaranteed reservation or request-rate limiter. The existing
 metadata-only audit chain does not authenticate ownership or register contents;
 the owner column is protected by local filesystem custody, not signed attestation.
 
@@ -136,3 +146,19 @@ Git blob hashes. No full repository or reverse-proxy certification is implied.
 ```sh
 python -m unittest discover -s tests -p 'test_nbos_session_ownership.py' -v
 ```
+
+## Capacity and schema regression
+
+The schema migration adds an owner index and records version 2 in one write
+transaction; marker 2 with a missing owner column fails startup rather than
+silently recreating it. Future unknown markers are rejected. The audit schema
+and checkpoint hash format are unchanged. Before rollout stop all workers,
+retain a consistent backup, and do not manually reset the version marker.
+
+```sh
+python -m unittest discover -s tests -p 'test_nbos_session_capacity_schema.py' -v
+```
+
+These regression methods cover concurrent allocation, release on expiry and
+revocation, legacy global limits, audit consistency and schema rejection.
+Full runtime and CI validation of this change are pending.
