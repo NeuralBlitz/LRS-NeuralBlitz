@@ -401,3 +401,15 @@ test('multiline NBCL selections use explicit source mode, never a file path', as
   assert.match(notices.at(-1), /subset program completed/);
   assert.ok(!logs.some(line => line.includes(program)));
 });
+
+test('invalid bearer syntax preserves the previously stored credential',async()=>{
+  const h=createHarness();
+  h.extension.activate(h.context);
+  await h.context.secrets.store('nbos.authToken','previous-value');
+  for(const token of ['has space','bad\x00token','bad\x7ftoken','é','a'.repeat(513)]){
+    h.vscode.window.showInputBox=async()=>token;
+    await h.registeredCommands.get('neuralblitz.credentials.set')();
+    assert.equal(await h.context.secrets.get('nbos.authToken'),'previous-value');
+  }
+  assert.equal(h.warnings.length,5);
+});
