@@ -67,6 +67,33 @@ token entirely. Rotation and revocation require operator-managed configuration
 updates and coordinated service restart. Distinct deployments should use
 distinct credentials. Full integration and CI validation are pending.
 
+## Authenticated HTTP workload admission
+
+Each gateway middleware instance admits at most 32 concurrent authenticated
+HTTP requests, including at most eight for any one scoped service ID.
+The shared legacy credential is subject to the global limit only. Requests
+that exceed capacity return HTTP 429 with `Retry-After: 1` and
+`Cache-Control: no-store` before reading the request body. The retry value
+is advisory, not a guaranteed wait time. There is no application admission
+queue. Leases are released on normal return, exceptions and cancellation;
+inactive identity counters are discarded.
+
+This is a per-instance concurrency limit, not a requests-per-second limiter,
+distributed quota, fairness reservation, or downstream execution deadline.
+Unauthenticated traffic, the public homepage, and legacy WebSockets are
+outside this admission mechanism. Upstream server/proxy connection and header
+limits remain necessary. Cancellation releases the HTTP lease, but detached
+or already running thread-pool work may continue. Deployments must independently
+bound such work, downstream execution duration and worker counts.
+
+Local isolated validation: all four committed tests in
+`tests/test_request_admission.py` passed in 0.015 seconds on Python 3.13.5.
+The reconstructed source and test Git blob hashes matched the repository
+(`d957c2cd7929779ce6298b94c90e5101484a894b` and
+`e733e53f9253512eaf166c42ac888ffcf3455808`). This does not establish full
+middleware, live TCP, multi-worker or production load-test results.
+The separate ASGI integration regressions require execution.
+
 ## Local authenticated requests
 
 Set a unique bearer token, generated outside the repository, with at least 32 ASCII characters (do not check it into Git or expose it in logs). For example:
