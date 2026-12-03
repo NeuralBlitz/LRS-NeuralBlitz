@@ -70,7 +70,10 @@ def _read_file(path: Path, *, private: bool) -> bytes:
             or stat.S_IMODE(metadata.st_mode) != 0o600
         ):
             raise SignatureError("Private key or signature must be owner-only")
-        return stream.read(_MAX_BYTES + 1)
+        raw = stream.read(_MAX_BYTES + 1)
+    if len(raw) > _MAX_BYTES:
+        raise SignatureError("Signer input exceeds size limit")
+    return raw
 
 
 def _write_once(path: Path, data: bytes) -> None:
