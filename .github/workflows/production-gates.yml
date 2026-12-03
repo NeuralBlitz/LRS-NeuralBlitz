@@ -68,6 +68,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Validate dependency pin policy before installation
+        run: python -m gateway.check_dependency_pins
       - name: Install pinned FastAPI gateway and HTTP/ASGI test dependencies
         run: |
           python -m pip install --disable-pip-version-check -r gateway/requirements-pinned.txt
@@ -97,6 +99,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - name: Validate dependency pin policy before installation
+        run: python -m gateway.check_dependency_pins
       - name: Install pinned FastAPI server dependencies
         run: |
           python -m pip install --disable-pip-version-check -r gateway/requirements-pinned.txt
