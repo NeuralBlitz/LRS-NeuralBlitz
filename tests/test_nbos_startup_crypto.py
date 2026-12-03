@@ -35,11 +35,13 @@ class StartupCryptoTests(unittest.TestCase):
             db.execute('CREATE TABLE reference_sessions (session_id TEXT, version INTEGER)')
             db.commit()
             init_audit(db)
+            db.execute('BEGIN IMMEDIATE')
             append_audit(db, 'session-a', 'create', 0, 1000)
             db.commit()
             with closing(sqlite3.connect(self.old)) as old:
                 db.backup(old)
             self.old.chmod(0o600)
+            db.execute('BEGIN IMMEDIATE')
             append_audit(db, 'session-b', 'create', 0, 2000)
             db.commit()
         create_checkpoint(str(self.db), str(self.cp))
@@ -58,6 +60,7 @@ class StartupCryptoTests(unittest.TestCase):
 
     def test_append_after_checkpoint(self):
         with closing(sqlite3.connect(self.db)) as db:
+            db.execute('BEGIN IMMEDIATE')
             append_audit(db, 'session-c', 'create', 0, 3000)
             db.commit()
         self.assertTrue(verify_startup_integrity(self.env))
