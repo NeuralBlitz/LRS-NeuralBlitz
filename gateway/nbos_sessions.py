@@ -37,6 +37,7 @@ class SessionFault(Exception):
 class _Session:
     secret_digest: bytes
     deadline: float
+    owner: str | None = None
     version: int = 0
     registers: dict[str, int] = field(default_factory=dict)
 
@@ -60,7 +61,7 @@ class SessionStore:
             if now >= entry.deadline:
                 del self._sessions[key]
 
-    def _authorized(self, identifier: str, secret: str) -> _Session:
+    def _authorized(self, identifier: str, secret: str, owner: str | None = None) -> _Session:
         if (
             not isinstance(identifier, str)
             or _SESSION_ID.fullmatch(identifier) is None
@@ -73,11 +74,11 @@ class SessionStore:
         if entry is None:
             raise SessionFault(404, "session_unavailable")
         digest = hashlib.sha256(secret.encode("ascii")).digest()
-        if not hmac.compare_digest(digest, entry.secret_digest):
+        if not hmac.compare_digest(digest, entry.secret_digest) or entry.owner != owner:
             raise SessionFault(404, "session_unavailable")
         return entry
 
-    async def create(self, ttl_seconds: int = MAX_TTL_SECONDS) -> dict:
+    async def create(self, ttl_seconds: int = MAX_TTL_SECONDS, *, owner: str | None = None) -> dict:
         if type(ttl_seconds) is not int or not (
             MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS
         ):
@@ -92,6 +93,7 @@ class SessionStore:
             self._sessions[identifier] = _Session(
                 secret_digest=hashlib.sha256(secret.encode("ascii")).digest(),
                 deadline=now + ttl_seconds,
+                owner=owner,
             )
             # Only the creating response carries the plaintext secret.
             return {
@@ -102,11 +104,11 @@ class SessionStore:
                 "max_active_sessions": MAX_ACTIVE_SESSIONS,
             }
 
-    async def inspect(self, identifier: str, secret: str) -> dict:
+    async def inspect(self, identifier: str, secret: str, *, owner: str | None = None) -> dict:
         async with self._lock:
             now = self._clock()
             self._prune(now)
-            entry = self._authorized(identifier, secret)
+            entry = self._authorized(identifier, secret, owner)
             return {
                 "session_id": identifier,
                 "version": entry.version,
@@ -116,11 +118,11 @@ class SessionStore:
 
     async def execute(
         self, identifier: str, secret: str, source: str, expected_version: int,
-        status_provider: Callable[[], dict],
+        status_provider: Callable[[], dict], *, owner: str | None = None,
     ) -> dict:
         async with self._lock:
             self._prune(self._clock())
-            entry = self._authorized(identifier, secret)
+            entry = self._authorized(identifier, secret, owner)
             if type(expected_version) is not int or expected_version < 0:
                 raise SessionFault(422, "invalid_expected_version")
             if expected_version != entry.version:
@@ -139,8 +141,8 @@ class SessionStore:
                 "version": entry.version,
             }
 
-    async def revoke(self, identifier: str, secret: str) -> None:
+    async def revoke(self, identifier: str, secret: str, *, owner: str | None = None) -> None:
         async with self._lock:
             self._prune(self._clock())
-            self._authorized(identifier, secret)
+            self._authorized(identifier, secret, owner)
             del self._sessions[identifier]
