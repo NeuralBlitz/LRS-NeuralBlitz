@@ -6,7 +6,7 @@ its capacity. Capacity follows the underlying concurrent future.
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from threading import BoundedSemaphore, Event
+from threading import BoundedSemaphore, Event, Lock
 
 
 class StorageBusy(Exception):
@@ -18,11 +18,33 @@ class StorageWorkers:
         if type(workers) is not int or type(capacity) is not int or not 1 <= workers <= capacity:
             raise ValueError("Invalid storage worker limits")
         self._slots = BoundedSemaphore(capacity)
+        self._state_lock = Lock()
+        self._outstanding = 0
+        self._capacity = capacity
+        self._draining = False
         self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="nbos-db")
 
+    def begin_drain(self):
+        with self._state_lock:
+            self._draining = True
+
+    def snapshot(self):
+        with self._state_lock:
+            return {"outstanding": self._outstanding, "capacity": self._capacity,
+                    "draining": self._draining}
+
+    def _release(self):
+        with self._state_lock:
+            self._outstanding -= 1
+            self._slots.release()
+
     async def run(self, operation, *args):
-        if not self._slots.acquire(blocking=False):
-            raise StorageBusy("Reference storage capacity exceeded")
+        with self._state_lock:
+            if self._draining:
+                raise RuntimeError("Reference storage workers are draining")
+            if not self._slots.acquire(blocking=False):
+                raise StorageBusy("Reference storage capacity exceeded")
+            self._outstanding += 1
         abandoned = Event()
         context = copy_context()
 
@@ -37,9 +59,9 @@ class StorageWorkers:
         try:
             future = self._executor.submit(work)
         except BaseException:
-            self._slots.release()
+            self._release()
             raise
-        future.add_done_callback(lambda _: self._slots.release())
+        future.add_done_callback(lambda _: self._release())
         wrapped = asyncio.wrap_future(future)
         # Consume an eventual error even when the HTTP awaiter was cancelled.
         wrapped.add_done_callback(lambda done: None if done.cancelled() else done.exception())
@@ -53,6 +75,7 @@ class StorageWorkers:
 
     def close(self):
         """Wait for submitted work; intended for tests and quiesced shutdown."""
+        self.begin_drain()
         self._executor.shutdown(wait=True, cancel_futures=True)
 
 
