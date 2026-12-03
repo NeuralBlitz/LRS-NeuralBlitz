@@ -19,6 +19,7 @@ import sqlite3
 import stat
 import time
 from typing import Callable
+from urllib.parse import quote
 
 from gateway.nbcl_subset import MAX_ABS_OPERAND, MAX_LOCAL_REGISTERS, SubsetSyntaxError, run_program
 from gateway.storage_workers import SQLITE_WORKERS, StorageBusy
@@ -152,7 +153,8 @@ class SQLiteSessionStore:
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
-            self.path, timeout=5, isolation_level=None
+            "file:" + quote(self.path, safe="/") + "?mode=rw",
+            uri=True, timeout=5, isolation_level=None
         )
         connection.execute("PRAGMA busy_timeout=5000")
         connection.execute("PRAGMA synchronous=FULL")
