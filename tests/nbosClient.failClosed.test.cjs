@@ -755,3 +755,11 @@ test('session execution rejects false completion and mismatched versions', async
     ]);
   }
 });
+
+test('session mutation refuses unsafe next version without contacting backend', async () => {
+  const h = createHarness();
+  const lease = {session_id:'a'.repeat(24),session_token:'b'.repeat(43)};
+  await assert.rejects(h.client.executeReferenceSession(lease,'/status',Number.MAX_SAFE_INTEGER),
+    /Invalid NBOS expected session version/);
+  assert.equal(h.requests.length,0);
+});
