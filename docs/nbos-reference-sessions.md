@@ -162,3 +162,36 @@ python -m unittest discover -s tests -p 'test_nbos_session_capacity_schema.py' -
 These regression methods cover concurrent allocation, release on expiry and
 revocation, legacy global limits, audit consistency and schema rejection.
 Full runtime and CI validation of this change are pending.
+
+
+## Bounded SQLite worker execution
+
+SQLite session operations share a process-local executor with four worker
+threads and at most 32 submitted operations (running plus queued). Submissions
+above this limit return HTTP 503 with `reference_storage_busy`; runtime
+SQLite SQLITE_BUSY errors use the same fixed code. Other database errors are
+not reclassified as capacity errors. The existing SQLite busy timeout remains
+in effect. These are conservative defaults, not measured throughput targets.
+
+The worker lease belongs to the underlying concurrent future, not the HTTP
+awaiter. Cancellation marks a queued operation abandoned so it is skipped
+if it has not begun when dequeued. Its lease remains held until dequeue,
+preventing repeated cancellation from accumulating an unbounded executor
+queue. An operation that has already started may still commit, even if its
+caller is cancelled. Clients must reconcile uncertain outcomes by inspecting
+session version/state when possible; do not blindly retry a mutation.
+The executor bounds submissions per interpreter, not across hosts or process
+workers. It is not a hard transaction deadline, distributed queue, or
+guarantee of rollback on disconnect. Quiesce workers before maintenance.
+
+Local executable evidence: four committed tests in
+`tests/test_storage_workers.py` passed in 0.015 seconds on Python 3.13.5.
+The tested implementation and test Git blob hashes match
+`f57e5e9493025524fead3761a80775a8c7c26f78` and
+`19fc886676d0b166761377d803dcec483d66f46f`. The separate SQLite transaction
+integration tests and full repository CI remain pending.
+
+```sh
+python -m unittest discover -s tests -p 'test_storage_workers.py' -v
+python -m unittest discover -s tests -p 'test_nbos_sqlite_workers.py' -v
+```
