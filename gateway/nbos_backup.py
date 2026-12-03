@@ -26,8 +26,11 @@ def backup(database, output):
     if source.parent == destination.parent:
         raise ValueError("Backup must use a separate directory")
     fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
-    os.close(fd)
     try:
+        try:
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
         uri = "file:" + quote(str(source), safe="/") + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=5)) as src:
             with closing(sqlite3.connect(destination, timeout=5)) as dst:
