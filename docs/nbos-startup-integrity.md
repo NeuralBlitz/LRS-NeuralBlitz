@@ -20,9 +20,13 @@ Set all four absolute paths in the service environment:
 - `LRS_NBOS_STARTUP_PUBLIC_KEY`: independently trusted Ed25519 public key.
 - `LRS_NBOS_STARTUP_SIGNATURE`: detached signature JSON.
 
-Any presence of a startup trust variable enables enforcement; incomplete
-or empty values fail startup. With none of the three trust variables set,
-the existing development behavior is unchanged. Do not put private signing
+Set `LRS_NBOS_STARTUP_INTEGRITY_REQUIRED=1` in managed deployments to
+require verification even if all trust paths are accidentally omitted.
+Only `0` and `1` are accepted flag values. Any presence of a startup trust
+variable enables enforcement, even with the flag set to `0`; incomplete
+or empty values fail startup. With the flag absent or `0` and no trust
+variables set, the existing development behavior is unchanged. Protect
+the service environment itself against unauthorized changes. Do not put private signing
 keys or signing passphrases into the runtime environment.
 
 Start the reference process using its existing loopback launch procedure.
