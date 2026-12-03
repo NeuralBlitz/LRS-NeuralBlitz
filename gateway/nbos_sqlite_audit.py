@@ -7,6 +7,7 @@ or an attacker recomputing a modified local chain.
 """
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import re
@@ -188,7 +189,7 @@ def main() -> int:
         parser.error("database must use an absolute local path")
     uri = "file:" + quote(args.database, safe="/") + "?mode=ro"
     try:
-        with sqlite3.connect(uri, uri=True, timeout=5) as connection:
+        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as connection:
             summary = verify_audit(connection)
     except (sqlite3.Error, AuditIntegrityError) as error:
         # Avoid dumping arbitrary database paths or SQL row contents.
