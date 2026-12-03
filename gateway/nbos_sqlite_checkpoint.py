@@ -187,6 +187,11 @@ def verify_checkpoint(db_path: str, checkpoint_path: str) -> dict:
     """
     db = _absolute_path(db_path)
     recorded = _read_checkpoint(checkpoint_path, db)
+    return verify_checkpoint_record(db, recorded)
+
+
+def verify_checkpoint_record(db: Path, recorded: dict) -> dict:
+    """Check the exact previously validated record without re-reading its file."""
     summary = _snapshot(db, recorded["events"])
     if summary["checkpoint_entry_hash"] != recorded["head_hash"]:
         raise CheckpointError("Journal disagrees with retained checkpoint")
