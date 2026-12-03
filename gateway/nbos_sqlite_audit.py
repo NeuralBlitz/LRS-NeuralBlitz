@@ -124,6 +124,9 @@ def append_audit(
     last = connection.execute(
         "SELECT seq, entry_hash FROM reference_audit ORDER BY seq DESC LIMIT 1"
     ).fetchone()
+    if last and (type(last[0]) is not int or last[0] < 1
+                 or type(last[1]) is not str or not _HASH.fullmatch(last[1])):
+        raise AuditIntegrityError("Invalid reference audit tail")
     seq = last[0] + 1 if last else 1
     if seq > AUDIT_LIMIT:
         raise AuditCapacityError("Reference session audit capacity exhausted")
