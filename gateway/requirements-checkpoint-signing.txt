@@ -2,6 +2,6 @@
 # CPython 3.11 / Linux CI. Versions pinned; no wheel-hash pinning yet.
 # Do not install in the main gateway unless offline checkpoint signing is needed.
 --only-binary=:all:
-cryptography==46.0.7
+cryptography==50.0.2
 cffi==2.0.0
 pycparser==2.23
