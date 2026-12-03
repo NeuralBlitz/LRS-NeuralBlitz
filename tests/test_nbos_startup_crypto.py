@@ -22,7 +22,7 @@ class StartupCryptoTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(temporary.name).resolve()
         state, trust = root / 'state', root / 'trust'
         state.mkdir(mode=0o700)
         trust.mkdir(mode=0o700)
@@ -61,7 +61,7 @@ class StartupCryptoTests(unittest.TestCase):
     def test_append_after_checkpoint(self):
         with closing(sqlite3.connect(self.db)) as db:
             db.execute('BEGIN IMMEDIATE')
-            append_audit(db, 'session-c', 'create', 0, 3000)
+            append_audit(db, 'cccccccccccccccccccccccc', 'create', 0, 3000)
             db.commit()
         self.assertTrue(verify_startup_integrity(self.env))
 
