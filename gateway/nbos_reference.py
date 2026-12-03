@@ -11,7 +11,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from gateway.security import GatewayAuthMiddleware
 from gateway.service_identity import PRINCIPAL_SCOPE_KEY
-from gateway.nbos_sessions import SessionFault, SessionStore
+from gateway.nbos_sessions import (
+    SessionFault, SessionStore, MIN_TTL_SECONDS, MAX_TTL_SECONDS,
+    MAX_ACTIVE_SESSIONS, MAX_ACTIVE_SESSIONS_PER_OWNER,
+)
 from gateway.nbos_sqlite_sessions import SQLiteSessionStore
 from gateway.nbos_startup_integrity import verify_startup_integrity
 from gateway.nbcl_subset import (
@@ -97,8 +100,10 @@ async def reference_capabilities():
                 else "process_memory_only"
             ),
             "session_secret_required": True,
-            "ttl_seconds_max": 900,
-            "max_active": 32,
+            "ttl_seconds_min": MIN_TTL_SECONDS,
+            "ttl_seconds_max": MAX_TTL_SECONDS,
+            "max_active": MAX_ACTIVE_SESSIONS,
+            "max_active_per_scoped_service": MAX_ACTIVE_SESSIONS_PER_OWNER,
             "concurrency": (
                 "sqlite_begin_immediate_with_expected_version"
                 if isinstance(app.state.session_store, SQLiteSessionStore)
@@ -204,7 +209,7 @@ async def create_reference_session(payload: dict, request: Request):
         return _session_failure(SessionFault(422, "invalid_session_request"))
     try:
         record = await app.state.session_store.create(
-            payload.get("ttl_seconds", 900), owner=_session_owner(request)
+            payload.get("ttl_seconds", MAX_TTL_SECONDS), owner=_session_owner(request)
         )
         return JSONResponse(
             status_code=201,
