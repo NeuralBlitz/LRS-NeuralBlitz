@@ -57,3 +57,60 @@ class StartupIntegrityTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     verify_startup_integrity(env)
                 verifier.assert_not_called()
+
+
+@unittest.skipUnless(hasattr(os, "getuid"), "POSIX custody required")
+class StartupIntegrityIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_signed_checkpoint_and_rollback(self):
+        import sqlite3
+        import subprocess
+        import sys
+        from contextlib import closing
+        from gateway.nbos_sqlite_sessions import SQLiteSessionStore
+        from gateway.nbos_sqlite_checkpoint import create_checkpoint
+        from gateway.nbos_signed_checkpoint import generate_keys, sign_checkpoint
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, trust = root / "state", root / "trust"
+            state.mkdir(mode=0o700)
+            trust.mkdir(mode=0o700)
+            db, old = state / "current.sqlite", state / "old.sqlite"
+            checkpoint, signature = trust / "checkpoint.json", trust / "signature.json"
+            private, public = trust / "private.pem", trust / "public.pem"
+            store = SQLiteSessionStore(str(db))
+            await store.create(120)
+            with closing(sqlite3.connect(db)) as source:
+                with closing(sqlite3.connect(old)) as target:
+                    source.backup(target)
+            old.chmod(0o600)
+            await store.create(120)
+            create_checkpoint(str(db), str(checkpoint))
+            with patch.dict(os.environ, {
+                "LRS_NBOS_CHECKPOINT_KEY_PASSPHRASE": "test-only-startup-integrity-passphrase"
+            }):
+                generate_keys(str(private), str(public))
+                sign_checkpoint(str(db), str(checkpoint), str(private), str(signature))
+            env = {SQLITE_PATH: str(db), CHECKPOINT: str(checkpoint),
+                   PUBLIC_KEY: str(public), SIGNATURE: str(signature)}
+            self.assertTrue(verify_startup_integrity(env))
+            await store.create(120)
+            self.assertTrue(verify_startup_integrity(env))
+
+            # Exercise the actual reference module import in a separate process.
+            child_env = {**os.environ, **env}
+            child_env.pop("LRS_NBOS_CHECKPOINT_KEY_PASSPHRASE", None)
+            command = [sys.executable, "-c",
+                       "from gateway.nbos_reference import app; "
+                       "assert app.state.startup_integrity_verified is True"]
+            accepted = subprocess.run(command, env=child_env, capture_output=True,
+                                      text=True, timeout=15)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            rolled_back = {**env, SQLITE_PATH: str(old)}
+            with self.assertRaisesRegex(RuntimeError, "startup integrity"):
+                verify_startup_integrity(rolled_back)
+            rejected = subprocess.run(command, env={**child_env, **rolled_back},
+                                      capture_output=True, text=True, timeout=15)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("NBOS startup integrity verification failed", rejected.stderr)
+            self.assertNotIn(str(old), rejected.stderr)
