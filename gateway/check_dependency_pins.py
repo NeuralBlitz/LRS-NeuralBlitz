@@ -29,10 +29,27 @@ def validate(text):
     return len(names)
 
 
+def validate_combined(texts):
+    versions = {}
+    for text in texts:
+        validate(text)
+        for line in text.splitlines():
+            match = PIN.fullmatch(line.strip())
+            if match:
+                name = re.sub(r"[-_.]+", "-", match.group(1)).lower()
+                version = match.group(2)
+                if name in versions and versions[name] != version:
+                    raise ValueError("Conflicting dependency pins across requirement sets")
+                versions[name] = version
+    return len(versions)
+
+
 def main():
     try:
-        for name in FILES:
-            print(name, validate((ROOT/name).read_text(encoding="utf-8")))
+        texts = [(ROOT/name).read_text(encoding="utf-8") for name in FILES]
+        validate_combined(texts)
+        for name, text in zip(FILES, texts):
+            print(name, validate(text))
     except (OSError,ValueError):
         print("dependency_pin_policy_failed")
         return 1
