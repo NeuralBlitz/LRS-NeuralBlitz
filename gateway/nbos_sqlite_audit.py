@@ -114,6 +114,8 @@ def append_audit(
     version: int, timestamp_ms: int,
 ) -> str:
     """Append inside caller's open SQL transaction, never commit separately."""
+    if not connection.in_transaction:
+        raise AuditIntegrityError("Audit append requires an active transaction")
     if (action not in EVENT_TYPES or
         type(version) is not int or version < 0 or
         type(timestamp_ms) is not int or timestamp_ms < 0):
