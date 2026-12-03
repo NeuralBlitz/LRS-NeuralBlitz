@@ -10,6 +10,7 @@ import os
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from gateway.security import GatewayAuthMiddleware
+from gateway.service_identity import PRINCIPAL_SCOPE_KEY
 from gateway.nbos_sessions import SessionFault, SessionStore
 from gateway.nbos_sqlite_sessions import SQLiteSessionStore
 from gateway.nbos_startup_integrity import verify_startup_integrity
@@ -182,6 +183,12 @@ def _session_token(request: Request) -> str:
         return ""
 
 
+def _session_owner(request: Request) -> str | None:
+    """Only the authenticated middleware principal may establish ownership."""
+    principal = request.scope.get(PRINCIPAL_SCOPE_KEY)
+    return principal.service_id if principal is not None else None
+
+
 def _session_failure(exc: SessionFault) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status,
@@ -191,13 +198,13 @@ def _session_failure(exc: SessionFault) -> JSONResponse:
 
 
 @app.post("/sessions")
-async def create_reference_session(payload: dict):
+async def create_reference_session(payload: dict, request: Request):
     """Issue a separate short-lived session secret; bearer auth remains mandatory."""
     if set(payload) not in (set(), {"ttl_seconds"}):
         return _session_failure(SessionFault(422, "invalid_session_request"))
     try:
         record = await app.state.session_store.create(
-            payload.get("ttl_seconds", 900)
+            payload.get("ttl_seconds", 900), owner=_session_owner(request)
         )
         return JSONResponse(
             status_code=201,
@@ -212,7 +219,7 @@ async def create_reference_session(payload: dict):
 async def read_reference_session(session_id: str, request: Request):
     try:
         record = await app.state.session_store.inspect(
-            session_id, _session_token(request)
+            session_id, _session_token(request), owner=_session_owner(request)
         )
         return JSONResponse(
             headers={"Cache-Control": "no-store"}, content=record,
@@ -231,6 +238,7 @@ async def execute_reference_session(
         record = await app.state.session_store.execute(
             session_id, _session_token(request),
             payload["source"], payload["expected_version"], reference_status,
+            owner=_session_owner(request),
         )
         return JSONResponse(
             headers={"Cache-Control": "no-store"}, content=record,
@@ -246,7 +254,7 @@ async def execute_reference_session(
 async def revoke_reference_session(session_id: str, request: Request):
     try:
         await app.state.session_store.revoke(
-            session_id, _session_token(request)
+            session_id, _session_token(request), owner=_session_owner(request)
         )
         return Response(
             status_code=204, headers={"Cache-Control": "no-store"},
