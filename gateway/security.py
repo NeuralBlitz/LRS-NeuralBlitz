@@ -199,6 +199,9 @@ class GatewayAuthMiddleware:
                         rejection = (400, "Invalid HTTP request framing")
                         break
                     chunk = message.get("body", b"")
+                    if type(chunk) is not bytes or type(message.get("more_body", False)) is not bool:
+                        rejection = (400, "Invalid HTTP request framing")
+                        break
                     size = len(buffered) + len(chunk)
                     if size > MAX_GATEWAY_BODY_BYTES:
                         rejection = (413, "Gateway request body limit exceeded")
