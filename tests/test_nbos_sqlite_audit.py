@@ -185,7 +185,7 @@ class SQLiteAuditTests(unittest.IsolatedAsyncioTestCase):
             marker = db.execute("PRAGMA user_version").fetchone()[0]
         self.assertEqual(events, [("import_existing", 1, 0)])
         self.assertEqual(summary["events"], 1)
-        self.assertEqual(marker, 1)
+        self.assertEqual(marker, 2)
         self.assertEqual(
             (await restored.inspect(sid, token))["registers"], {"x": 12}
         )
@@ -287,12 +287,12 @@ class SQLiteAuditTests(unittest.IsolatedAsyncioTestCase):
             marker = db.execute("PRAGMA user_version").fetchone()[0]
         self.assertEqual(rows, [("import_existing", 3)])
         self.assertEqual(summary["events"], 1)
-        self.assertEqual(marker, 1)
+        self.assertEqual(marker, 2)
 
     async def test_missing_previously_installed_audit_fails_startup(self):
         created = await self.store.create()
         with sqlite3.connect(self.db) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
             db.execute("DROP TABLE reference_audit")
         with self.assertRaisesRegex(
             AuditIntegrityError, "Previously initialized audit table missing"
