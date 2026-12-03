@@ -134,7 +134,14 @@ class GatewayAuthMiddleware:
                     )
                     await response(scope, receive, send)
                     return
-                return await self._serve_http(scope, receive, send)
+                async def private_send(message):
+                    if message.get("type") == "http.response.start":
+                        headers = [(key, value) for key, value in message.get("headers", [])
+                                   if key.lower() != b"cache-control"]
+                        headers.append((b"cache-control", b"no-store"))
+                        message = {**message, "headers": headers}
+                    await send(message)
+                return await self._serve_http(scope, receive, private_send)
         return await self.app(scope, receive, send)
 
     async def _serve_http(self, scope, receive, send):
