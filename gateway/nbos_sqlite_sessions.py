@@ -83,7 +83,7 @@ class SQLiteSessionStore:
         self.path = path
         self._clock = clock
         with closing(self._connect()) as connection:
-            mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+            mode = self._enable_wal(connection)
             if str(mode).lower() != "wal":
                 raise RuntimeError("SQLite WAL journal is unavailable")
             connection.executescript(
@@ -102,6 +102,24 @@ class SQLiteSessionStore:
             # For databases created before this feature, import a labeled
             # snapshot of extant sessions, not fabricated historical events.
             init_audit(connection)
+
+    @staticmethod
+    def _enable_wal(connection: sqlite3.Connection) -> str:
+        """Retry only transient SQLITE_BUSY during concurrent WAL activation."""
+        deadline = time.monotonic() + 5.0
+        delay = 0.01
+        while True:
+            try:
+                return connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+            except sqlite3.OperationalError as exc:
+                code = getattr(exc, "sqlite_errorcode", None)
+                if code is None or (code & 0xff) != sqlite3.SQLITE_BUSY:
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, 0.2)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
