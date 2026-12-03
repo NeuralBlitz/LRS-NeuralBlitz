@@ -23,7 +23,8 @@ from typing import Callable
 
 from gateway.nbcl_subset import SubsetSyntaxError, run_program
 from gateway.nbos_sessions import (
-    MAX_ACTIVE_SESSIONS, MAX_TTL_SECONDS, MIN_TTL_SECONDS, SessionFault,
+    MAX_ACTIVE_SESSIONS, MAX_ACTIVE_SESSIONS_PER_OWNER,
+    MAX_TTL_SECONDS, MIN_TTL_SECONDS, SessionFault,
 )
 from gateway.nbos_sqlite_audit import (
     AuditCapacityError, append_audit, init_audit,
@@ -106,8 +107,18 @@ class SQLiteSessionStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 columns = {row[1] for row in connection.execute("PRAGMA table_info(reference_sessions)")}
+                marker = connection.execute("PRAGMA user_version").fetchone()[0]
+                if marker not in (1, 2):
+                    raise RuntimeError("Unsupported session schema marker")
                 if "owner" not in columns:
+                    if marker == 2:
+                        raise RuntimeError("Previously initialized ownership column missing")
                     connection.execute("ALTER TABLE reference_sessions ADD COLUMN owner TEXT")
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_reference_session_owner "
+                    "ON reference_sessions(owner)"
+                )
+                connection.execute("PRAGMA user_version=2")
                 connection.commit()
             except BaseException:
                 connection.rollback()
@@ -211,6 +222,12 @@ class SQLiteSessionStore:
             ).fetchone()[0]
             if active >= MAX_ACTIVE_SESSIONS:
                 raise SessionFault(429, "session_capacity_exceeded")
+            if owner is not None:
+                owned = connection.execute(
+                    "SELECT count(*) FROM reference_sessions WHERE owner = ?", (owner,)
+                ).fetchone()[0]
+                if owned >= MAX_ACTIVE_SESSIONS_PER_OWNER:
+                    raise SessionFault(429, "session_owner_capacity_exceeded")
             identifier = secrets.token_urlsafe(18)
             secret = secrets.token_urlsafe(32)
             connection.execute(
