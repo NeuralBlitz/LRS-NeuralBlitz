@@ -1,13 +1,17 @@
 """Shared development-only bearer boundary for gateway and reference adapter.
 
-No OAuth, rate limit, TLS termination, per-user access control or public ingress
-security is implied. Authenticated HTTP requests are bounded to 1 MiB.
+Local bearer or opt-in scoped service credentials; no OAuth, rate limit,
+TLS termination, per-user access control or public ingress security is implied.
+Authenticated HTTP requests are bounded to 1 MiB.
 """
 
 import asyncio
 import hmac
 import os
 from fastapi.responses import JSONResponse
+from gateway.service_identity import (
+    REGISTRY_ENV, PRINCIPAL_SCOPE_KEY, parse_registry, authenticate_service, permits,
+)
 
 # Bound authenticated HTTP request bodies before FastAPI decodes JSON or loads
 # optional experimental handlers. This is a local resource limit, not a rate
@@ -17,12 +21,12 @@ MAX_GATEWAY_BODY_SECONDS = 10.0
 
 
 class GatewayAuthMiddleware:
-    """Small fail-closed development bearer-token boundary for HTTP and WS.
+    """Fail-closed local bearer or scoped service credential boundary.
 
     Only the static public homepage (GET /) is unauthenticated. This protects
     both declared HTTP routes and any optional, dynamically added endpoints.
     The token must be provisioned outside the repository. This is not OAuth,
-    RBAC, session authentication, or evidence of production-ready security.
+    user RBAC, session ownership, or evidence of production-ready security.
     """
 
     def __init__(self, app):
@@ -39,14 +43,32 @@ class GatewayAuthMiddleware:
         ):
             return await self.app(scope, receive, send)
 
-        token = os.environ.get("LRS_GATEWAY_API_TOKEN", "")
-        # Long tokens reduce accidental use of short demo credentials. Refuse
-        # to serve non-public routes with unset/weak configuration.
-        configured = (
-            32 <= len(token) <= 512
-            and token.isascii()
-            and not any(c.isspace() for c in token)
-        )
+        supplied = [
+            value for name, value in scope.get("headers", [])
+            if name.lower() == b"authorization"
+        ]
+        # Scoped mode never falls back to the development bearer token.
+        scoped_mode = REGISTRY_ENV in os.environ
+        principal = None
+        if scoped_mode:
+            try:
+                records = parse_registry(os.environ[REGISTRY_ENV])
+                configured = True
+            except (ValueError, RecursionError, KeyError):
+                configured = False
+            if configured:
+                principal = authenticate_service(records, supplied)
+            authorized = principal is not None
+        else:
+            token = os.environ.get("LRS_GATEWAY_API_TOKEN", "")
+            configured = (
+                32 <= len(token) <= 512
+                and token.isascii()
+                and not any(c.isspace() for c in token)
+            )
+            authorized = configured and len(supplied) == 1 and hmac.compare_digest(
+                supplied[0], b"Bearer " + token.encode("ascii")
+            )
         if not configured:
             if scope_type == "websocket":
                 await send({"type": "websocket.close", "code": 1013})
@@ -59,14 +81,6 @@ class GatewayAuthMiddleware:
                 await response(scope, receive, send)
             return
 
-        supplied = [
-            value for name, value in scope.get("headers", [])
-            if name.lower() == b"authorization"
-        ]
-        expected = b"Bearer " + token.encode("ascii")
-        authorized = len(supplied) == 1 and hmac.compare_digest(
-            supplied[0], expected
-        )
         if not authorized:
             if scope_type == "websocket":
                 await send({"type": "websocket.close", "code": 4401})
@@ -81,6 +95,22 @@ class GatewayAuthMiddleware:
                 )
                 await response(scope, receive, send)
             return
+        if scoped_mode:
+            # Scope policy is for the exact root-mounted HTTP routes only.
+            # Unknown routes, mounts and WebSockets are denied by default.
+            if (scope_type != "http" or scope.get("root_path")
+                    or not permits(principal, scope.get("method", ""), scope.get("path", ""))):
+                if scope_type == "websocket":
+                    await send({"type": "websocket.close", "code": 4403})
+                else:
+                    response = JSONResponse(
+                        {"detail": "Service capability required"},
+                        status_code=403, headers={"Cache-Control": "no-store"},
+                    )
+                    await response(scope, receive, send)
+                return
+            scope = dict(scope)
+            scope[PRINCIPAL_SCOPE_KEY] = principal
         if scope_type == "http":
             # Authenticate first so unauthenticated traffic cannot force body
             # buffering. Enforce both declared size and streamed bytes; chunked
