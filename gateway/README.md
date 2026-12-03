@@ -25,6 +25,47 @@ All direct/transitive packages in `requirements-pinned.txt` have explicit versio
 
 A distinct, opt-in [NBOS protocol reference](../docs/nbos-readonly-reference.md) can be launched using `python -m uvicorn gateway.nbos_reference:app --host 127.0.0.1 --port 8765 --no-access-log`. It shares the same bearer-token validation and bounded-body middleware but implements **only** read-only status, system introspection, three standalone pure commands (`/status`, `/help`, bounded integer `/calc`), and prevalidated short inline programs supporting at most eight request-local integer registers with no state persisted between requests. It is intentionally **not** a full NBCL engine, agent boot service, debugger or replacement for this gateway. Review the [finite subset contract](../docs/nbcl-bounded-execution.md) before sending any source. A distinct [reference session lifecycle](../docs/nbos-reference-sessions.md) is opt-in through its own `/sessions` routes and independent session secret: at most 32 in-memory leases per process, 30–900-second absolute TTL, optimistic versioned updates and immediate revocation. The in-memory default has no durability. An explicitly selected [owner-only SQLite WAL mode](../docs/nbos-reference-sessions.md) persists bounded session state across process restarts and serializes same-host commits using SQLite transactions; the SQLite variant also records metadata-only mutation events in the same SQL transactions and includes a local [read-only hash-chain verifier](../docs/nbos-sqlite-audit.md). An [operator-run retained-checkpoint CLI](../docs/nbos-audit-checkpoints.md) can separately anchor a journal prefix and detect some rollback/rewrite attacks; it does not upload or independently protect the checkpoint. An optional, separately pinned [offline Ed25519 checkpoint signer](../docs/nbos-signed-checkpoints.md) encrypts the signer key and verifies detached signatures using a separately supplied trusted public key; no signer keys or crypto dependencies are loaded into the gateway by default. This is **not** an immutable or automatically published audit trail; there is still no external identity, cross-host coordination or production deployment security. Its Python ASGI tests and real Axios-to-Uvicorn integration test are separate from this gateway's negative compatibility test.
 
+## Experimental scoped service identities
+
+For root-mounted HTTP deployments, set `LRS_GATEWAY_SERVICE_IDENTITIES` to a JSON
+object mapping service IDs to records with exactly `token_sha256` (lowercase
+SHA-256 hex) and `capabilities` (array of explicit names). Generate unique
+high-entropy credentials with `secrets.token_urlsafe(48)`; distribute them
+securely to the corresponding service and retain only their SHA-256 digests
+in the registry. Do not use human passwords or commit credentials or live
+registries. Registry presence disables the legacy bearer token entirely;
+an empty or invalid registry yields HTTP 503 rather than falling back.
+
+Example registry shape (placeholder digest, not a working credential):
+
+```json
+{"monitor":{"token_sha256":"<64 lowercase hexadecimal characters>","capabilities":["status","discover"]}}
+```
+
+The exact allowlist is in `gateway/service_identity.py`:
+
+- `discover`, `status`, `introspect`: discovery and read-only status operations.
+- `execute`, `analyze`, `workflow`: distinct execution/analysis route permissions.
+  A grant does not implement an otherwise unavailable backend.
+- `session.create`, `session.read`, `session.execute`, `session.revoke`: separate
+  route permissions. Session-secret verification remains mandatory on existing
+  session routes; these are not owner- or tenant-bound sessions.
+
+Unknown routes, WebSockets, mounted paths, wildcard capabilities and malformed
+registries are denied in scoped mode. The existing public GET / remains public.
+The authenticated immutable principal is attached to the internal ASGI scope;
+client identity headers are not consulted. HTTP 401 denotes missing/invalid
+credentials, HTTP 403 insufficient route capability, and HTTP 503 invalid
+registry configuration.
+
+This is an experimental static service-credential provider, not an OIDC
+implementation, user RBAC, tenant isolation, centralized secret management,
+or production identity certification. Registry removal restores development
+mode, so protect the service environment; deployments should omit the legacy
+token entirely. Rotation and revocation require operator-managed configuration
+updates and coordinated service restart. Distinct deployments should use
+distinct credentials. Full integration and CI validation are pending.
+
 ## Local authenticated requests
 
 Set a unique bearer token, generated outside the repository, with at least 32 ASCII characters (do not check it into Git or expose it in logs). For example:

@@ -102,6 +102,16 @@ class SQLiteSessionStore:
             # For databases created before this feature, import a labeled
             # snapshot of extant sessions, not fabricated historical events.
             init_audit(connection)
+            # Serialize schema upgrade across concurrent new-version starters.
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                columns = {row[1] for row in connection.execute("PRAGMA table_info(reference_sessions)")}
+                if "owner" not in columns:
+                    connection.execute("ALTER TABLE reference_sessions ADD COLUMN owner TEXT")
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
 
     @staticmethod
     def _enable_wal(connection: sqlite3.Connection) -> str:
@@ -145,7 +155,7 @@ class SQLiteSessionStore:
 
     @staticmethod
     def _authorized(
-        connection: sqlite3.Connection, identifier: str, secret: str,
+        connection: sqlite3.Connection, identifier: str, secret: str, owner: str | None = None,
     ) -> tuple[float, int, dict[str, int]]:
         if (
             not isinstance(identifier, str)
@@ -156,11 +166,11 @@ class SQLiteSessionStore:
         ):
             raise SessionFault(404, "session_unavailable")
         row = connection.execute(
-            """SELECT secret_digest, expires_at, version, registers_json
+            """SELECT secret_digest, expires_at, version, registers_json, owner
                FROM reference_sessions WHERE session_id = ?""",
             (identifier,),
         ).fetchone()
-        if row is None or not hmac.compare_digest(
+        if row is None or row[4] != owner or not hmac.compare_digest(
             hashlib.sha256(secret.encode("ascii")).digest(), row[0]
         ):
             raise SessionFault(404, "session_unavailable")
@@ -187,7 +197,7 @@ class SQLiteSessionStore:
                 connection.rollback()
                 raise
 
-    def _create(self, ttl_seconds: int):
+    def _create(self, ttl_seconds: int, owner: str | None = None):
         if type(ttl_seconds) is not int or not (
             MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS
         ):
@@ -205,13 +215,14 @@ class SQLiteSessionStore:
             secret = secrets.token_urlsafe(32)
             connection.execute(
                 """INSERT INTO reference_sessions
-                   (session_id, secret_digest, expires_at, version, registers_json)
-                   VALUES (?, ?, ?, 0, ?)""",
+                   (session_id, secret_digest, expires_at, version, registers_json, owner)
+                   VALUES (?, ?, ?, 0, ?, ?)""",
                 (
                     identifier,
                     hashlib.sha256(secret.encode("ascii")).digest(),
                     now + ttl_seconds,
                     "{}",
+                    owner,
                 ),
             )
             # Ledger and durable session creation commit together.
@@ -226,12 +237,12 @@ class SQLiteSessionStore:
 
         return self._run_transaction(create)
 
-    def _inspect(self, identifier: str, secret: str):
+    def _inspect(self, identifier: str, secret: str, owner: str | None = None):
         def inspect(connection):
             now = self._clock()
             self._prune(connection, now)
             deadline, version, registers = self._authorized(
-                connection, identifier, secret
+                connection, identifier, secret, owner
             )
             return {
                 "session_id": identifier,
@@ -244,13 +255,13 @@ class SQLiteSessionStore:
 
     def _execute(
         self, identifier: str, secret: str, source: str,
-        expected_version: int, status_provider: Callable[[], dict],
+        expected_version: int, status_provider: Callable[[], dict], owner: str | None = None,
     ):
         def execute(connection):
             now = self._clock()
             self._prune(connection, now)
             _deadline, version, registers = self._authorized(
-                connection, identifier, secret
+                connection, identifier, secret, owner
             )
             if type(expected_version) is not int or expected_version < 0:
                 raise SessionFault(422, "invalid_expected_version")
@@ -287,12 +298,12 @@ class SQLiteSessionStore:
 
         return self._run_transaction(execute)
 
-    def _revoke(self, identifier: str, secret: str):
+    def _revoke(self, identifier: str, secret: str, owner: str | None = None):
         def revoke(connection):
             now = self._clock()
             self._prune(connection, now)
             _deadline, version, _registers = self._authorized(
-                connection, identifier, secret
+                connection, identifier, secret, owner
             )
             connection.execute(
                 "DELETE FROM reference_sessions WHERE session_id = ?",
@@ -304,20 +315,20 @@ class SQLiteSessionStore:
 
         self._run_transaction(revoke)
 
-    async def create(self, ttl_seconds: int = MAX_TTL_SECONDS):
-        return await asyncio.to_thread(self._create, ttl_seconds)
+    async def create(self, ttl_seconds: int = MAX_TTL_SECONDS, *, owner: str | None = None):
+        return await asyncio.to_thread(self._create, ttl_seconds, owner)
 
-    async def inspect(self, identifier: str, secret: str):
-        return await asyncio.to_thread(self._inspect, identifier, secret)
+    async def inspect(self, identifier: str, secret: str, *, owner: str | None = None):
+        return await asyncio.to_thread(self._inspect, identifier, secret, owner)
 
     async def execute(
         self, identifier: str, secret: str, source: str, expected_version: int,
-        status_provider: Callable[[], dict],
+        status_provider: Callable[[], dict], *, owner: str | None = None,
     ):
         return await asyncio.to_thread(
             self._execute, identifier, secret, source, expected_version,
-            status_provider,
+            status_provider, owner,
         )
 
-    async def revoke(self, identifier: str, secret: str):
-        await asyncio.to_thread(self._revoke, identifier, secret)
+    async def revoke(self, identifier: str, secret: str, *, owner: str | None = None):
+        await asyncio.to_thread(self._revoke, identifier, secret, owner)
