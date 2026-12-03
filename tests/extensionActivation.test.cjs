@@ -401,3 +401,19 @@ test('multiline NBCL selections use explicit source mode, never a file path', as
   assert.match(notices.at(-1), /subset program completed/);
   assert.ok(!logs.some(line => line.includes(program)));
 });
+
+test('boot and inspection errors never expose backend credential text',async()=>{
+  const h=createHarness();
+  const marker='TEST-PRIVATE-HEADER-DO-NOT-EMIT';
+  const notices=[];
+  h.vscode.window.showErrorMessage=value=>notices.push(value);
+  h.vscode.window.showQuickPick=async values=>values[0];
+  const fail=async()=>{throw Error(marker);};
+  const commands=new h.cmdModule.NBCLCommands({boot:fail,getStatus:fail,introspect:fail},{},h.context.secrets);
+  commands.register(h.context);
+  for(const id of ['neuralblitz.boot','neuralblitz.status','neuralblitz.introspect']){
+    await h.registeredCommands.get(id)();
+  }
+  assert.equal(notices.length,3);
+  assert.ok(notices.every(value=>value.includes('details withheld')&&!value.includes(marker)));
+});
