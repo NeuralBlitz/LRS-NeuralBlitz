@@ -21,6 +21,7 @@ from gateway.nbcl_subset import SubsetSyntaxError, run_program
 MIN_TTL_SECONDS = 30
 MAX_TTL_SECONDS = 900
 MAX_ACTIVE_SESSIONS = 32
+MAX_ACTIVE_SESSIONS_PER_OWNER = 8
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{24}", re.ASCII)
 
 
@@ -88,6 +89,10 @@ class SessionStore:
             self._prune(now)
             if len(self._sessions) >= MAX_ACTIVE_SESSIONS:
                 raise SessionFault(429, "session_capacity_exceeded")
+            if owner is not None and sum(
+                entry.owner == owner for entry in self._sessions.values()
+            ) >= MAX_ACTIVE_SESSIONS_PER_OWNER:
+                raise SessionFault(429, "session_owner_capacity_exceeded")
             identifier = secrets.token_urlsafe(18)  # 144 bits; 24 URL-safe chars
             secret = secrets.token_urlsafe(32)      # 256 bits; 43 chars
             self._sessions[identifier] = _Session(
