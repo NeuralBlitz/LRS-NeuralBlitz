@@ -42,6 +42,10 @@ jobs:
           git rev-parse HEAD > inventory/revision.txt
           sha256sum gateway/requirements-pinned.txt gateway/requirements-checkpoint-signing.txt > inventory/requirements.sha256
           (cd inventory && sha256sum pip-inspect.json pip-list.json python-version.txt revision.txt requirements.sha256 > SHA256SUMS)
+      - name: Verify inventory manifest before upload
+        run: |
+          sha256sum -c inventory/requirements.sha256
+          (cd inventory && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: gateway-dependency-inventory
