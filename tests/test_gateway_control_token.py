@@ -14,7 +14,7 @@ class ControlTokenTests(unittest.IsolatedAsyncioTestCase):
             sent=[]
             async def send(message):
                 sent.append(message)
-            with patch.dict(os.environ,{"LRS_GATEWAY_API_TOKEN":token},clear=True):
+            with patch("gateway.security.os.environ", {"LRS_GATEWAY_API_TOKEN": token}):
                 await GatewayAuthMiddleware(app)({"type":"http","path":"/status","method":"GET",
                     "headers":[(b"authorization",("Bearer "+token).encode())]},receive,send)
             self.assertEqual(sent[0]["status"],503)
