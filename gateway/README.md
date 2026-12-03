@@ -67,6 +67,67 @@ token entirely. Rotation and revocation require operator-managed configuration
 updates and coordinated service restart. Distinct deployments should use
 distinct credentials. Full integration and CI validation are pending.
 
+## Authenticated HTTP workload admission
+
+Each gateway middleware instance admits at most 32 concurrent authenticated
+HTTP requests, including at most eight for any one scoped service ID.
+The shared legacy credential is subject to the global limit only. Requests
+that exceed capacity return HTTP 429 with `Retry-After: 1` and
+`Cache-Control: no-store` before reading the request body. The retry value
+is advisory, not a guaranteed wait time. There is no application admission
+queue. Leases are released on normal return, exceptions and cancellation;
+inactive identity counters are discarded.
+
+This is a per-instance concurrency limit, not a requests-per-second limiter,
+distributed quota, fairness reservation, or downstream execution deadline.
+Unauthenticated traffic, the public homepage, and legacy WebSockets are
+outside this admission mechanism. Upstream server/proxy connection and header
+limits remain necessary. Cancellation releases the HTTP lease, but detached
+or already running thread-pool work may continue. Deployments must independently
+bound such work, downstream execution duration and worker counts.
+
+Local isolated validation: all four committed tests in
+`tests/test_request_admission.py` passed in 0.015 seconds on Python 3.13.5.
+The reconstructed source and test Git blob hashes matched the repository
+(`d957c2cd7929779ce6298b94c90e5101484a894b` and
+`e733e53f9253512eaf166c42ac888ffcf3455808`). This does not establish full
+middleware, live TCP, multi-worker or production load-test results.
+The separate ASGI integration regressions require execution.
+
+## HTTP request telemetry and correlation
+
+The shared gateway middleware attaches a newly generated 32-character hexadecimal
+`X-Request-ID` to HTTP response starts passing through this middleware, replacing
+any existing response correlation header. Incoming client IDs are not trusted.
+The in-memory telemetry instance records active requests, status classes,
+completion/cancellation/error outcomes and cumulative monotonic duration.
+Counters have fixed category cardinality; snapshots are detached copies for
+in-process diagnostics. No public metrics endpoint or durable store is added.
+
+Set `LRS_GATEWAY_REQUEST_LOGGING=1` before starting the process and configure
+the Python logger `gateway.requests` at INFO to emit optional JSON records.
+The fixed fields are event, request_id, status_class, outcome and duration_ns.
+No URL, query, request body, identity, credential or exception message is
+included. Other server/application loggers are outside this privacy contract.
+Logging is disabled by default; production operators must bound log volume
+and use a nonblocking or bounded sink. Exceptions from the log sink do not
+replace the application result.
+
+A completed outcome means the wrapped application returned normally after a
+final response-body message was accepted by ASGI send; it does not prove
+client receipt. Status classes describe successfully forwarded response starts,
+not necessarily complete requests. Responses generated outside the middleware
+(e.g. outer exception handling or server/proxy rejection) may lack correlation
+and are not observed. WebSockets and lifespan messages are not measured.
+Metrics are per middleware instance, reset on restart, and do not replace
+distributed tracing, latency histograms, liveness/readiness or external monitoring.
+
+Local validation: four committed telemetry-module tests passed in 0.010 seconds
+on Python 3.13.5. Exact source/test Git blob matches:
+`678a6f8546479bedf1a0a2efeb54007ffeef6e68` and
+`9ce136c95ec777a490ca79163a8b8fd6ce0ff373`.
+The separate gateway integration regression and full CI remain unverified.
+
 ## Local authenticated requests
 
 Set a unique bearer token, generated outside the repository, with at least 32 ASCII characters (do not check it into Git or expose it in logs). For example:
