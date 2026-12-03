@@ -6,7 +6,6 @@ WAL provide transaction recovery, not a claim of production high availability.
 No arbitrary NBCL execution, file access FROM instructions, or user identity.
 """
 
-import asyncio
 from contextlib import closing
 import hashlib
 import hmac
@@ -22,6 +21,7 @@ import time
 from typing import Callable
 
 from gateway.nbcl_subset import SubsetSyntaxError, run_program
+from gateway.storage_workers import SQLITE_WORKERS, StorageBusy
 from gateway.nbos_sessions import (
     MAX_ACTIVE_SESSIONS, MAX_ACTIVE_SESSIONS_PER_OWNER,
     MAX_TTL_SECONDS, MIN_TTL_SECONDS, SessionFault,
@@ -335,20 +335,32 @@ class SQLiteSessionStore:
 
         self._run_transaction(revoke)
 
+    @staticmethod
+    async def _dispatch(operation, *args):
+        try:
+            return await SQLITE_WORKERS.run(operation, *args)
+        except StorageBusy:
+            raise SessionFault(503, "reference_storage_busy") from None
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", None)
+            if code is not None and (code & 0xff) == sqlite3.SQLITE_BUSY:
+                raise SessionFault(503, "reference_storage_busy") from None
+            raise
+
     async def create(self, ttl_seconds: int = MAX_TTL_SECONDS, *, owner: str | None = None):
-        return await asyncio.to_thread(self._create, ttl_seconds, owner)
+        return await self._dispatch(self._create, ttl_seconds, owner)
 
     async def inspect(self, identifier: str, secret: str, *, owner: str | None = None):
-        return await asyncio.to_thread(self._inspect, identifier, secret, owner)
+        return await self._dispatch(self._inspect, identifier, secret, owner)
 
     async def execute(
         self, identifier: str, secret: str, source: str, expected_version: int,
         status_provider: Callable[[], dict], *, owner: str | None = None,
     ):
-        return await asyncio.to_thread(
+        return await self._dispatch(
             self._execute, identifier, secret, source, expected_version,
             status_provider, owner,
         )
 
     async def revoke(self, identifier: str, secret: str, *, owner: str | None = None):
-        await asyncio.to_thread(self._revoke, identifier, secret, owner)
+        await self._dispatch(self._revoke, identifier, secret, owner)
