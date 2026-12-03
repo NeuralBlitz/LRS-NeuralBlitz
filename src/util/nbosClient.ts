@@ -301,7 +301,8 @@ export class NBOSClient {
         if (typeof source !== 'string' || !source.trim() || source.length > 4096) {
             throw new Error('Invalid bounded NBCL session source');
         }
-        if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+        if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0 ||
+            expectedVersion >= Number.MAX_SAFE_INTEGER) {
             throw new Error('Invalid NBOS expected session version');
         }
         const response = await this.sessionRequest('POST', lease, '/execute', {
