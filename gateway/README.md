@@ -48,8 +48,9 @@ The exact allowlist is in `gateway/service_identity.py`:
 - `execute`, `analyze`, `workflow`: distinct execution/analysis route permissions.
   A grant does not implement an otherwise unavailable backend.
 - `session.create`, `session.read`, `session.execute`, `session.revoke`: separate
-  route permissions. Session-secret verification remains mandatory on existing
-  session routes; these are not owner- or tenant-bound sessions.
+  route permissions. Sessions additionally require the creating service identity
+  and an independent session secret; see [ownership and migration](../docs/nbos-reference-sessions.md).
+  This is not tenant isolation.
 
 Unknown routes, WebSockets, mounted paths, wildcard capabilities and malformed
 registries are denied in scoped mode. The existing public GET / remains public.
