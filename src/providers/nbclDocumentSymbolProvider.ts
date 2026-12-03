@@ -5,6 +5,7 @@ export class NBCLDocumentSymbolProvider implements vscode.DocumentSymbolProvider
         document: vscode.TextDocument,
         token: vscode.CancellationToken
     ): vscode.SymbolInformation[] | vscode.DocumentSymbol[] {
+        if (token.isCancellationRequested) return [];
         const symbols: vscode.DocumentSymbol[] = [];
         const text = document.getText();
         const lines = text.split('\n');
@@ -67,11 +68,12 @@ export class NBCLDocumentSymbolProvider implements vscode.DocumentSymbolProvider
             if (!trimmed || trimmed.startsWith('#')) return;
 
             // Parse commands
-            const commandMatch = trimmed.match(/^\/(\w+(?:\.\w+)?)/);
+            const commandMatch = trimmed.match(/^\/(\w+(?:\.\w+)*)(?:\s|$)/);
             if (commandMatch) {
                 const command = commandMatch[1];
                 const range = new vscode.Range(index, 0, index, line.length);
-                const selectionRange = new vscode.Range(index, 0, index, command.length + 1);
+                const offset = line.length - line.trimStart().length;
+                const selectionRange = new vscode.Range(index, offset, index, offset + command.length + 1);
 
                 const symbol = new vscode.DocumentSymbol(
                     command,
@@ -96,16 +98,16 @@ export class NBCLDocumentSymbolProvider implements vscode.DocumentSymbolProvider
             }
 
             // Parse CK invocations
-            const ckMatch = trimmed.match(/\/apply\s+([A-Za-z]+)\/([A-Za-z0-9_]+)/);
+            const ckMatch = trimmed.match(/^\/apply\s+([A-Za-z]+)\/([A-Za-z0-9_]+)(?:\s|$)/);
             if (ckMatch) {
                 const family = ckMatch[1];
                 const name = ckMatch[2];
                 const range = new vscode.Range(index, 0, index, line.length);
                 const selectionRange = new vscode.Range(
                     index,
-                    trimmed.indexOf(ckMatch[0]),
+                    line.length - line.trimStart().length,
                     index,
-                    trimmed.indexOf(ckMatch[0]) + ckMatch[0].length
+                    line.length - line.trimStart().length + ckMatch[0].trimEnd().length
                 );
 
                 const symbol = new vscode.DocumentSymbol(
@@ -129,6 +131,7 @@ export class NBCLDocumentSymbolProvider implements vscode.DocumentSymbolProvider
                     firstChild.range.start,
                     lastChild.range.end
                 );
+                section.selectionRange = firstChild.selectionRange;
                 rootSymbol.children.push(section);
             }
         });
