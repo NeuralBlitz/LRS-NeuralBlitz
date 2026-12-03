@@ -65,7 +65,7 @@ class SQLiteSessionStore:
         if not hasattr(os, "O_NOFOLLOW"):
             raise ValueError("SQLite session storage requires no-follow file support")
 
-        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
         if hasattr(os, "O_CLOEXEC"):
             flags |= os.O_CLOEXEC
         fd = os.open(path, flags, 0o600)
