@@ -755,3 +755,15 @@ test('session execution rejects false completion and mismatched versions', async
     ]);
   }
 });
+
+test('session execution rejects contradictory stopped evidence', async () => {
+  const lease = {session_id:'a'.repeat(24),session_token:'z'.repeat(43)};
+  for (const stopped of [true, 'false', 0]) {
+    const h = createHarness({request:async()=>({status:200,data:{
+      ok:true, completed:true, stopped, session_id:lease.session_id, version:1,
+      instruction_count:1,steps:[{line:1,command:'/status',result:{}}],final_locals:{}
+    }})});
+    await assert.rejects(h.client.executeReferenceSession(lease,'/status',0),
+      /Malformed NBOS session completion evidence/);
+  }
+});
