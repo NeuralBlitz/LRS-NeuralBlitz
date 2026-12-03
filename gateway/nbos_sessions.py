@@ -111,6 +111,10 @@ class SessionStore:
                 "max_active_sessions": MAX_ACTIVE_SESSIONS,
             }
 
+    @staticmethod
+    def _register_snapshot(entry: _Session) -> dict[str, int]:
+        return dict(sorted(entry.registers.items()))
+
     async def inspect(self, identifier: str, secret: str, *, owner: str | None = None) -> dict:
         async with self._lock:
             now = self._clock()
@@ -119,7 +123,7 @@ class SessionStore:
             return {
                 "session_id": identifier,
                 "version": entry.version,
-                "registers": dict(sorted(entry.registers.items())),
+                "registers": self._register_snapshot(entry),
                 "expires_in_seconds": math.ceil(entry.deadline - now),
             }
 
@@ -138,7 +142,7 @@ class SessionStore:
             # preflight and all arithmetic finish before a single commit.
             # SubsetSyntaxError is returned as a generic 422 by the HTTP layer.
             outcome = run_program(
-                source, status_provider, initial_locals=dict(entry.registers)
+                source, status_provider, initial_locals=self._register_snapshot(entry)
             )
             entry.registers = dict(outcome["final_locals"])
             entry.version += 1

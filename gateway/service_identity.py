@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import re
+from types import MappingProxyType
 
 REGISTRY_ENV = "LRS_GATEWAY_SERVICE_IDENTITIES"
 PRINCIPAL_SCOPE_KEY = "lrs.authenticated_service"
@@ -16,7 +17,7 @@ _ID = re.compile(r"[a-z][a-z0-9_-]{0,63}", re.ASCII)
 _DIGEST = re.compile(r"[a-f0-9]{64}", re.ASCII)
 _TOKEN = re.compile(rb"[A-Za-z0-9_-]{43,128}")
 _SESSION = re.compile(r"/sessions/[A-Za-z0-9_-]{24}(/execute)?", re.ASCII)
-ROUTES = {
+ROUTES = MappingProxyType({
     ("GET", "/nbos/v1/capabilities"): "discover",
     ("GET", "/status"): "status",
     ("GET", "/api/integration/status"): "status",
@@ -27,7 +28,7 @@ ROUTES = {
     ("POST", "/api/cognitive/analyze"): "analyze",
     ("POST", "/api/multi-agent/execute-workflow"): "workflow",
     ("POST", "/sessions"): "session.create",
-}
+})
 CAPABILITIES = frozenset(ROUTES.values()) | {
     "session.read", "session.execute", "session.revoke",
 }
