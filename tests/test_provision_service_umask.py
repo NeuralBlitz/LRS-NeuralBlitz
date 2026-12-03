@@ -9,7 +9,7 @@ from gateway.provision_service import provision
 class ProvisionUmaskTests(unittest.TestCase):
     def test_restrictive_umask_still_creates_exact_private_mode(self):
         with tempfile.TemporaryDirectory() as directory:
-            path=Path(directory)/"credential"
+            path=Path(directory).resolve()/"credential"
             old=os.umask(0o777)
             try:
                 provision("monitor",["status"],str(path))
