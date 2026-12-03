@@ -9,11 +9,13 @@ export class NBCLHoverProvider implements vscode.HoverProvider {
         position: vscode.Position,
         token: vscode.CancellationToken
     ): Promise<vscode.Hover | undefined> {
-        const wordRange = document.getWordRangeAtPosition(position, /[\w/]+/);
+        if (token.isCancellationRequested) return undefined;
+        const wordRange = document.getWordRangeAtPosition(position, /[\w/.ϕ]+/);
         if (!wordRange) return undefined;
 
         const word = document.getText(wordRange);
         const line = document.lineAt(position).text;
+        if (line.trimStart().startsWith('#')) return undefined;
 
         // Check if hovering over a command
         if (word.startsWith('/')) {
@@ -21,10 +23,11 @@ export class NBCLHoverProvider implements vscode.HoverProvider {
         }
 
         // Check if hovering over a CK reference
-        if (word.includes('/') && line.includes('/apply')) {
+        if (word.includes('/') && /^\s*\/apply\s+/.test(line)) {
             const parts = word.split('/');
-            if (parts.length >= 2) {
-                return this.getCKHover(parts[0], parts[1]);
+            if (parts.length === 2) {
+                const result = await this.getCKHover(parts[0], parts[1]);
+                return token.isCancellationRequested ? undefined : result;
             }
         }
 
@@ -58,7 +61,7 @@ export class NBCLHoverProvider implements vscode.HoverProvider {
         const description = commandDocs[command] || 'NeuralBlitz command';
         const markdown = new vscode.MarkdownString();
         markdown.appendCodeblock(command, 'nbcl');
-        markdown.appendMarkdown(`**${command}**\n\n${description}`);
+        markdown.appendMarkdown(`**${command}**\n\n${description}\n\n_Local language documentation; backend capability is not verified._`);
 
         return new vscode.Hover(markdown);
     }
