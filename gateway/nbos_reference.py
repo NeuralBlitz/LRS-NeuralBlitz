@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from gateway.security import GatewayAuthMiddleware
 from gateway.nbos_sessions import SessionFault, SessionStore
 from gateway.nbos_sqlite_sessions import SQLiteSessionStore
+from gateway.nbos_startup_integrity import verify_startup_integrity
 from gateway.nbcl_subset import (
     SUPPORTED_COMMANDS, MAX_LOCAL_REGISTERS, SubsetSyntaxError,
     parse_instruction, run_instruction, run_program,
@@ -27,6 +28,7 @@ app.add_middleware(GatewayAuthMiddleware)
 # An invalid configuration prevents application startup; it never silently
 # downgrades to ephemeral state. Default remains process-memory only.
 _persistent_path = os.environ.get("LRS_NBOS_REFERENCE_SQLITE_PATH")
+app.state.startup_integrity_verified = verify_startup_integrity(os.environ)
 app.state.session_store = (
     SQLiteSessionStore(_persistent_path)
     if _persistent_path is not None else SessionStore()
