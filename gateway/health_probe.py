@@ -2,6 +2,7 @@
 import argparse
 import http.client
 import json
+import math
 import os
 import sys
 
@@ -14,6 +15,8 @@ def probe(port, target, token, *, timeout=3.0):
         raise ValueError("Invalid probe target")
     if not isinstance(token, str) or not 32 <= len(token) <= 512 or not token.isascii() or any(c.isspace() or ord(c) < 33 or ord(c) > 126 for c in token):
         raise ValueError("Invalid probe credential")
+    if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 30:
+        raise ValueError("Invalid probe timeout")
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         connection.request("GET", ROUTES[target], headers={"Authorization": "Bearer " + token})
@@ -24,7 +27,11 @@ def probe(port, target, token, *, timeout=3.0):
         if len(data) > MAX_RESPONSE:
             return False
         result = json.loads(data)
-        return type(result) is dict and bool(result)
+        if type(result) is not dict or not result:
+            return False
+        if target == "reference":
+            return result.get("ok") is True
+        return "ok" not in result or result["ok"] is True
     finally:
         connection.close()
 
