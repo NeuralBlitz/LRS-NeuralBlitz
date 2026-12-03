@@ -1,0 +1,31 @@
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/gateway"
+    schedule:
+      interval: "weekly"
+    groups:
+      gateway-framework:
+        applies-to: version-updates
+        patterns:
+          - "fastapi"
+          - "starlette"
+          - "anyio"
+          - "pydantic"
+          - "pydantic-core"
+          - "annotated-doc"
+          - "annotated-types"
+          - "typing-extensions"
+          - "typing-inspection"
+      gateway-framework-security:
+        applies-to: security-updates
+        patterns:
+          - "fastapi"
+          - "starlette"
+          - "anyio"
+          - "pydantic"
+          - "pydantic-core"
+          - "annotated-doc"
+          - "annotated-types"
+          - "typing-extensions"
+          - "typing-inspection"
