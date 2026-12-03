@@ -755,3 +755,13 @@ test('session execution rejects false completion and mismatched versions', async
     ]);
   }
 });
+
+test('invalid stored credentials never populate Authorization', async () => {
+  const h = createHarness();
+  for (const token of ['bad token', 'bad\nheader', 'bad\x00token', 'bad\x7ftoken']) {
+    await h.secrets.store(h.tokenKey, token);
+    const config = { headers: {} };
+    await assert.rejects(h.interceptRequest(config), /invalid header syntax/);
+    assert.equal(config.headers.Authorization, undefined);
+  }
+});
