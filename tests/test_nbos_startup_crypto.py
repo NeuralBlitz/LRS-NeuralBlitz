@@ -88,3 +88,29 @@ class StartupCryptoTests(unittest.TestCase):
         with patch.dict(os.environ, {'LRS_NBOS_CHECKPOINT_KEY_PASSPHRASE': 'isolated-regression-test-only'}):
             generate_keys(str(other.with_name('other-private.pem')), str(other))
         self.reject(**{PUBLIC_KEY: str(other)})
+
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'POSIX FIFO support required')
+    def test_nonregular_trust_inputs_do_not_block_startup(self):
+        import subprocess
+        import sys
+        fifo = self.cp.with_name('trust.fifo')
+        os.mkfifo(fifo, 0o600)
+        script = (
+            'import os\n'
+            'from gateway.nbos_startup_integrity import verify_startup_integrity\n'
+            'try:\n'
+            '    verify_startup_integrity(os.environ)\n'
+            'except RuntimeError as exc:\n'
+            '    assert str(exc) == "NBOS startup integrity verification failed"\n'
+            'else:\n'
+            '    raise AssertionError("nonregular trust input accepted")\n'
+        )
+        for variable in (CHECKPOINT, PUBLIC_KEY, SIGNATURE):
+            with self.subTest(variable=variable):
+                child = subprocess.run(
+                    [sys.executable, '-c', script],
+                    env={**os.environ, **self.env, variable: str(fifo)},
+                    capture_output=True, text=True, timeout=2,
+                )
+                self.assertEqual(child.returncode, 0, child.stderr)
