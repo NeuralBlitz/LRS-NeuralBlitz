@@ -85,8 +85,13 @@ class SQLiteSessionStore:
         self._clock = clock
         with closing(self._connect()) as connection:
             # Reject unsupported formats before changing journal mode or DDL.
-            if connection.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2):
+            marker = connection.execute("PRAGMA user_version").fetchone()[0]
+            if marker not in (0, 1, 2):
                 raise AuditIntegrityError("Unsupported reference audit schema marker")
+            if marker and connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reference_sessions'"
+            ).fetchone() is None:
+                raise AuditIntegrityError("Previously initialized session table missing")
             mode = self._enable_wal(connection)
             if str(mode).lower() != "wal":
                 raise RuntimeError("SQLite WAL journal is unavailable")
