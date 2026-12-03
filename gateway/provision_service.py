@@ -25,9 +25,15 @@ def provision(service, capabilities, destination):
     fd = os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     try:
         with os.fdopen(fd,"w",encoding="ascii") as stream:
+            os.fchmod(stream.fileno(), 0o600)
             stream.write(token+"\n")
             stream.flush()
             os.fsync(stream.fileno())
+        directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     except BaseException:
         path.unlink()
         raise

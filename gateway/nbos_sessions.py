@@ -94,6 +94,8 @@ class SessionStore:
             ) >= MAX_ACTIVE_SESSIONS_PER_OWNER:
                 raise SessionFault(429, "session_owner_capacity_exceeded")
             identifier = secrets.token_urlsafe(18)  # 144 bits; 24 URL-safe chars
+            if identifier in self._sessions:
+                raise SessionFault(503, "session_identifier_collision")
             secret = secrets.token_urlsafe(32)      # 256 bits; 43 chars
             self._sessions[identifier] = _Session(
                 secret_digest=hashlib.sha256(secret.encode("ascii")).digest(),

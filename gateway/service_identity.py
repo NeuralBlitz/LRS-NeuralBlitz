@@ -51,14 +51,17 @@ def _unique_object(pairs):
 
 def parse_registry(raw: str) -> tuple[tuple[str, ServicePrincipal], ...]:
     """Strict, bounded registry; duplicate identities or digests fail closed."""
-    if not raw or len(raw) > 32768:
+    if type(raw) is not str or not raw or len(raw) > 32768:
         raise ValueError("Invalid service registry size")
     return _parse_valid_size_registry(raw)
 
 
 @lru_cache(maxsize=1)
 def _parse_valid_size_registry(raw: str) -> tuple[tuple[str, ServicePrincipal], ...]:
-    data = json.loads(raw, object_pairs_hook=_unique_object)
+    try:
+        data = json.loads(raw, object_pairs_hook=_unique_object)
+    except (ValueError, RecursionError):
+        raise ValueError("Invalid service registry JSON") from None
     if type(data) is not dict or not 1 <= len(data) <= 64:
         raise ValueError("Invalid service registry")
     records, digests = [], set()
