@@ -258,10 +258,27 @@ class SQLiteAuditTests(unittest.IsolatedAsyncioTestCase):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            out, err = await asyncio.wait_for(child.communicate(), timeout=15)
-            self.assertEqual(child.returncode, 0, err.decode()[-300:])
+            try:
+                out, err = await asyncio.wait_for(child.communicate(), timeout=15)
+                return child.returncode, out, err
+            finally:
+                if child.returncode is None:
+                    try:
+                        child.kill()
+                    except ProcessLookupError:
+                        pass
+                    await child.communicate()
+
+        # Collect both child results before asserting either succeeded.
+        # A failing child must not leave its sibling and pipes uncollected.
+        results = await asyncio.gather(initialize(), initialize(),
+                                       return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+            code, out, err = result
+            self.assertEqual(code, 0, err.decode()[-300:])
             self.assertEqual(out.strip(), b"initialized")
-        await asyncio.gather(initialize(), initialize())
         with sqlite3.connect(legacy) as db:
             rows = db.execute(
                 "SELECT action, version FROM reference_audit ORDER BY seq"
