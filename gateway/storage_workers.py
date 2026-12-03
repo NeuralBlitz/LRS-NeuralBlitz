@@ -6,7 +6,7 @@ its capacity. Capacity follows the underlying concurrent future.
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Event
 
 
 class StorageBusy(Exception):
@@ -23,8 +23,19 @@ class StorageWorkers:
     async def run(self, operation, *args):
         if not self._slots.acquire(blocking=False):
             raise StorageBusy("Reference storage capacity exceeded")
+        abandoned = Event()
+        context = copy_context()
+
+        def work():
+            # Keep the lease until dequeue, even for abandoned queued work.
+            # Cancelling the concurrent future early would permit an unbounded
+            # backlog of cancelled work items in the executor queue.
+            if not abandoned.is_set():
+                return context.run(operation, *args)
+            return None
+
         try:
-            future = self._executor.submit(copy_context().run, operation, *args)
+            future = self._executor.submit(work)
         except BaseException:
             self._slots.release()
             raise
@@ -35,9 +46,9 @@ class StorageWorkers:
         try:
             return await asyncio.shield(wrapped)
         except asyncio.CancelledError:
-            # Cancel queued work when possible, but never release running
-            # work early. The concurrent future callback owns the lease.
-            future.cancel()
+            # Skip abandoned queued work at dequeue; already running work
+            # retains its lease through completion and may still commit.
+            abandoned.set()
             raise
 
     def close(self):
