@@ -123,6 +123,7 @@ class GatewayAuthMiddleware:
             # A bytearray avoids retaining a Python object for each chunk.
             # A total deadline bounds slow or empty-chunk request streams.
             buffered = bytearray()
+            rejection = None
             try:
                 async with asyncio.timeout(MAX_GATEWAY_BODY_SECONDS):
                     while True:
@@ -130,28 +131,16 @@ class GatewayAuthMiddleware:
                         if message["type"] == "http.disconnect":
                             return
                         if message["type"] != "http.request":
-                            response = JSONResponse(
-                                {"detail": "Invalid HTTP request framing"},
-                                status_code=400, headers={"Cache-Control": "no-store"},
-                            )
-                            await response(scope, receive, send)
-                            return
+                            rejection = (400, "Invalid HTTP request framing")
+                            break
                         chunk = message.get("body", b"")
                         size = len(buffered) + len(chunk)
                         if size > MAX_GATEWAY_BODY_BYTES:
-                            response = JSONResponse(
-                                {"detail": "Gateway request body limit exceeded"},
-                                status_code=413, headers={"Cache-Control": "no-store"},
-                            )
-                            await response(scope, receive, send)
-                            return
+                            rejection = (413, "Gateway request body limit exceeded")
+                            break
                         if declared is not None and size > declared:
-                            response = JSONResponse(
-                                {"detail": "Content-Length mismatch"},
-                                status_code=400, headers={"Cache-Control": "no-store"},
-                            )
-                            await response(scope, receive, send)
-                            return
+                            rejection = (400, "Content-Length mismatch")
+                            break
                         buffered.extend(chunk)
                         if not message.get("more_body", False):
                             break
@@ -159,9 +148,15 @@ class GatewayAuthMiddleware:
                         # suspension point, so the deadline can be observed.
                         await asyncio.sleep(0)
             except TimeoutError:
+                rejection = (408, "Gateway request body timeout")
+            # Response transmission must be outside the read deadline. Once
+            # response.start has been sent, a timeout must not start a second
+            # response while the transport is applying backpressure.
+            if rejection is not None:
+                code, detail = rejection
                 response = JSONResponse(
-                    {"detail": "Gateway request body timeout"},
-                    status_code=408, headers={"Cache-Control": "no-store"},
+                    {"detail": detail}, status_code=code,
+                    headers={"Cache-Control": "no-store"},
                 )
                 await response(scope, receive, send)
                 return
