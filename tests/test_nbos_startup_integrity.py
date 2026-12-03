@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gateway.nbos_startup_integrity import (
-    SQLITE_PATH, CHECKPOINT, PUBLIC_KEY, SIGNATURE, verify_startup_integrity,
+    SQLITE_PATH, CHECKPOINT, PUBLIC_KEY, SIGNATURE, REQUIRED, verify_startup_integrity,
 )
 
 
@@ -14,6 +14,16 @@ class StartupIntegrityTests(unittest.TestCase):
     def test_unconfigured_mode_is_backward_compatible(self):
         self.assertFalse(verify_startup_integrity({}))
         self.assertFalse(verify_startup_integrity({SQLITE_PATH: "/unused"}))
+
+    def test_required_mode_cannot_silently_downgrade(self):
+        for value in ("1", "", "true", "invalid"):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                RuntimeError, "^NBOS startup integrity verification failed$"
+            ):
+                verify_startup_integrity({REQUIRED: value})
+        self.assertFalse(verify_startup_integrity({REQUIRED: "0"}))
+        with self.assertRaises(RuntimeError):
+            verify_startup_integrity({REQUIRED: "0", CHECKPOINT: "/partial"})
 
     def test_partial_configuration_fails_closed(self):
         for name in (CHECKPOINT, PUBLIC_KEY, SIGNATURE):
@@ -91,7 +101,7 @@ class StartupIntegrityIntegrationTests(unittest.IsolatedAsyncioTestCase):
             }):
                 generate_keys(str(private), str(public))
                 sign_checkpoint(str(db), str(checkpoint), str(private), str(signature))
-            env = {SQLITE_PATH: str(db), CHECKPOINT: str(checkpoint),
+            env = {REQUIRED: "1", SQLITE_PATH: str(db), CHECKPOINT: str(checkpoint),
                    PUBLIC_KEY: str(public), SIGNATURE: str(signature)}
             self.assertTrue(verify_startup_integrity(env))
             await store.create(120)
