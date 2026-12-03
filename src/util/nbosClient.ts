@@ -191,6 +191,8 @@ export class NBOSClient {
     constructor(private readonly secrets?: vscode.SecretStorage) {
         this.client = axios.create({
             timeout: 30000,
+            maxContentLength: 1024 * 1024,
+            maxBodyLength: 1024 * 1024,
             // Do not let an NBOS server silently redirect source or credentials.
             maxRedirects: 0,
             headers: { 'Content-Type': 'application/json' }
