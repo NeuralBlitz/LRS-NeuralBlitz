@@ -67,3 +67,21 @@ class GatewayFramingTests(unittest.IsolatedAsyncioTestCase):
     async def test_disconnect_and_unexpected_message(self):
         self.assertEqual(await self.request([{"type": "http.disconnect"}]), (None, []))
         self.assertEqual(await self.request([{"type": "unexpected"}]), (400, []))
+
+    async def test_error_response_backpressure_does_not_start_second_response(self):
+        starts = []
+        async def receive():
+            return {"type": "unexpected"}
+        async def send(message):
+            if message["type"] == "http.response.start":
+                starts.append(message["status"])
+            elif len(starts) == 1:
+                await asyncio.sleep(0.05)
+        async def downstream(*args):
+            self.fail("Rejected request reached downstream")
+        scope = {"type": "http", "path": "/test", "method": "POST",
+                 "headers": [(b"authorization", ("Bearer " + TOKEN).encode())]}
+        with patch.dict(os.environ, {"LRS_GATEWAY_API_TOKEN": TOKEN}):
+            with patch("gateway.security.MAX_GATEWAY_BODY_SECONDS", 0.01):
+                await GatewayAuthMiddleware(downstream)(scope, receive, send)
+        self.assertEqual(starts, [400])
