@@ -401,3 +401,15 @@ test('multiline NBCL selections use explicit source mode, never a file path', as
   assert.match(notices.at(-1), /subset program completed/);
   assert.ok(!logs.some(line => line.includes(program)));
 });
+
+test('file watcher and its event listeners are owned by extension lifecycle',()=>{
+  const h=createHarness();
+  h.extension.activate(h.context);
+  for(const kind of ['watcher','watcher change listener','watcher create listener']){
+    const resource=h.disposables.find(item=>item.kind===kind);
+    assert.ok(resource,'missing '+kind);
+    // The watcher stub copies its original disposable, but listeners return it directly.
+    if(kind==='watcher')assert.ok(h.context.subscriptions.some(item=>item.kind===kind));
+    else assert.ok(h.context.subscriptions.includes(resource));
+  }
+});
