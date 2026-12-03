@@ -4,6 +4,7 @@ No OAuth, rate limit, TLS termination, per-user access control or public ingress
 security is implied. Authenticated HTTP requests are bounded to 1 MiB.
 """
 
+import asyncio
 import hmac
 import os
 from fastapi.responses import JSONResponse
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse
 # optional experimental handlers. This is a local resource limit, not a rate
 # limiter, reverse proxy, or production DoS defense.
 MAX_GATEWAY_BODY_BYTES = 1024 * 1024
+MAX_GATEWAY_BODY_SECONDS = 10.0
 
 
 class GatewayAuthMiddleware:
@@ -94,11 +96,15 @@ class GatewayAuthMiddleware:
                 )
                 await response(scope, receive, send)
                 return
+            declared = None
             if lengths:
                 try:
-                    declared = int(lengths[0].decode("ascii"))
-                    if declared < 0:
-                        raise ValueError("negative length")
+                    # RFC decimal digits only; reject signs, whitespace and
+                    # Python-specific integer syntax before conversion.
+                    raw = lengths[0]
+                    if not raw.isdigit() or len(raw) > 20:
+                        raise ValueError("invalid decimal length")
+                    declared = int(raw)
                 except (UnicodeDecodeError, ValueError):
                     response = JSONResponse(
                         {"detail": "Invalid Content-Length"},
@@ -114,30 +120,63 @@ class GatewayAuthMiddleware:
                     await response(scope, receive, send)
                     return
 
-            chunks = []
-            size = 0
-            while True:
-                message = await receive()
-                if message["type"] == "http.disconnect":
-                    return
-                if message["type"] != "http.request":
-                    continue
-                chunk = message.get("body", b"")
-                size += len(chunk)
-                if size > MAX_GATEWAY_BODY_BYTES:
-                    response = JSONResponse(
-                        {"detail": "Gateway request body limit exceeded"},
-                        status_code=413, headers={"Cache-Control": "no-store"},
-                    )
-                    await response(scope, receive, send)
-                    return
-                chunks.append(chunk)
-                if not message.get("more_body", False):
-                    break
+            # A bytearray avoids retaining a Python object for each chunk.
+            # A total deadline bounds slow or empty-chunk request streams.
+            buffered = bytearray()
+            try:
+                async with asyncio.timeout(MAX_GATEWAY_BODY_SECONDS):
+                    while True:
+                        message = await receive()
+                        if message["type"] == "http.disconnect":
+                            return
+                        if message["type"] != "http.request":
+                            response = JSONResponse(
+                                {"detail": "Invalid HTTP request framing"},
+                                status_code=400, headers={"Cache-Control": "no-store"},
+                            )
+                            await response(scope, receive, send)
+                            return
+                        chunk = message.get("body", b"")
+                        size = len(buffered) + len(chunk)
+                        if size > MAX_GATEWAY_BODY_BYTES:
+                            response = JSONResponse(
+                                {"detail": "Gateway request body limit exceeded"},
+                                status_code=413, headers={"Cache-Control": "no-store"},
+                            )
+                            await response(scope, receive, send)
+                            return
+                        if declared is not None and size > declared:
+                            response = JSONResponse(
+                                {"detail": "Content-Length mismatch"},
+                                status_code=400, headers={"Cache-Control": "no-store"},
+                            )
+                            await response(scope, receive, send)
+                            return
+                        buffered.extend(chunk)
+                        if not message.get("more_body", False):
+                            break
+                        # Yield even if the ASGI receive coroutine has no
+                        # suspension point, so the deadline can be observed.
+                        await asyncio.sleep(0)
+            except TimeoutError:
+                response = JSONResponse(
+                    {"detail": "Gateway request body timeout"},
+                    status_code=408, headers={"Cache-Control": "no-store"},
+                )
+                await response(scope, receive, send)
+                return
+            if declared is not None and len(buffered) != declared:
+                response = JSONResponse(
+                    {"detail": "Content-Length mismatch"},
+                    status_code=400, headers={"Cache-Control": "no-store"},
+                )
+                await response(scope, receive, send)
+                return
 
             # Replay the bounded body exactly once to the existing ASGI app;
             # later receive calls retain disconnect semantics.
-            body = b"".join(chunks)
+            body = bytes(buffered)
+            del buffered
             replayed = False
 
             async def replay_receive():
