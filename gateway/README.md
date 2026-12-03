@@ -21,6 +21,39 @@ python -m unittest discover -s tests -p 'test_gateway_live_process.py' -v
 
 All direct/transitive packages in `requirements-pinned.txt` have explicit versions; **hash-pinned artifacts and a cross-platform lock are not yet provided**. Use the CI job for an actual installation validation. The repository-root `pyproject.toml` / `uv.lock` still describe a historical empty workspace, **not** the gateway installation, and should not be presented as sufficient dependencies.
 
+## Dependency compatibility and release gate
+
+The production gate run [47055947147](https://github.com/NeuralBlitz/LRS-NeuralBlitz/actions/runs/47055947147)
+failed before Python runtime tests: FastAPI 0.128.2 required Starlette
+>=0.40.0,<0.51.0, conflicting with the independently upgraded Starlette 1.3.1.
+The extension and Compose jobs passed; the Python and real-client jobs did not
+execute their tests.
+
+The proposed repair pins FastAPI 0.136.3 while retaining Starlette 1.3.1.
+FastAPI added Starlette 1.x support in 0.133.0 (see the
+[upstream release history](https://fastapi.tiangolo.com/release-notes/#01330-2026-02-24)).
+This is a targeted compatibility upgrade, not a claim that all dependencies
+are vulnerability-free or that this new combination has passed runtime tests.
+
+Validate coupled dependency updates together in a clean Python 3.11 environment:
+
+```sh
+python3.11 -m venv .venv-gateway-check
+. .venv-gateway-check/bin/activate
+python -m pip install --disable-pip-version-check -r gateway/requirements-pinned.txt
+python -m pip check
+python -m pip install --disable-pip-version-check -r gateway/requirements-checkpoint-signing.txt
+python -m pip check
+python -m unittest discover -s tests -p 'test_*.py' -v
+```
+
+The production workflow also exercises the real NBOS client against a live
+gateway and reference server. Require both Python jobs and the remaining
+production gates to pass on the proposed merge revision before release.
+A dependency resolver failure or skipped test is not successful validation.
+Do not automatically roll back security-sensitive dependencies merely to make
+the resolver pass.
+
 ## Separate read-only NBOS reference adapter
 
 A distinct, opt-in [NBOS protocol reference](../docs/nbos-readonly-reference.md) can be launched using `python -m uvicorn gateway.nbos_reference:app --host 127.0.0.1 --port 8765 --no-access-log`. It shares the same bearer-token validation and bounded-body middleware but implements **only** read-only status, system introspection, three standalone pure commands (`/status`, `/help`, bounded integer `/calc`), and prevalidated short inline programs supporting at most eight request-local integer registers with no state persisted between requests. It is intentionally **not** a full NBCL engine, agent boot service, debugger or replacement for this gateway. Review the [finite subset contract](../docs/nbcl-bounded-execution.md) before sending any source. A distinct [reference session lifecycle](../docs/nbos-reference-sessions.md) is opt-in through its own `/sessions` routes and independent session secret: at most 32 in-memory leases per process, 30–900-second absolute TTL, optimistic versioned updates and immediate revocation. The in-memory default has no durability. An explicitly selected [owner-only SQLite WAL mode](../docs/nbos-reference-sessions.md) persists bounded session state across process restarts and serializes same-host commits using SQLite transactions; the SQLite variant also records metadata-only mutation events in the same SQL transactions and includes a local [read-only hash-chain verifier](../docs/nbos-sqlite-audit.md). An [operator-run retained-checkpoint CLI](../docs/nbos-audit-checkpoints.md) can separately anchor a journal prefix and detect some rollback/rewrite attacks; it does not upload or independently protect the checkpoint. An optional, separately pinned [offline Ed25519 checkpoint signer](../docs/nbos-signed-checkpoints.md) encrypts the signer key and verifies detached signatures using a separately supplied trusted public key; no signer keys or crypto dependencies are loaded into the gateway by default. This is **not** an immutable or automatically published audit trail; there is still no external identity, cross-host coordination or production deployment security. Its Python ASGI tests and real Axios-to-Uvicorn integration test are separate from this gateway's negative compatibility test.
