@@ -39,12 +39,6 @@ class StorageWorkers:
             self._slots.release()
 
     async def run(self, operation, *args):
-        with self._state_lock:
-            if self._draining:
-                raise RuntimeError("Reference storage workers are draining")
-            if not self._slots.acquire(blocking=False):
-                raise StorageBusy("Reference storage capacity exceeded")
-            self._outstanding += 1
         abandoned = Event()
         context = copy_context()
 
@@ -56,11 +50,18 @@ class StorageWorkers:
                 return context.run(operation, *args)
             return None
 
-        try:
-            future = self._executor.submit(work)
-        except BaseException:
-            self._release()
-            raise
+        with self._state_lock:
+            if self._draining:
+                raise RuntimeError("Reference storage workers are draining")
+            if not self._slots.acquire(blocking=False):
+                raise StorageBusy("Reference storage capacity exceeded")
+            self._outstanding += 1
+            try:
+                future = self._executor.submit(work)
+            except BaseException:
+                self._outstanding -= 1
+                self._slots.release()
+                raise
         future.add_done_callback(lambda _: self._release())
         wrapped = asyncio.wrap_future(future)
         # Consume an eventual error even when the HTTP awaiter was cancelled.
