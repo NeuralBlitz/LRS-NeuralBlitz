@@ -160,6 +160,8 @@ class SQLiteSessionStore:
 
     @staticmethod
     def _prune(connection: sqlite3.Connection, now: float) -> None:
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise RuntimeError("Invalid SQLite reference session clock")
         expired = connection.execute(
             """SELECT session_id, version FROM reference_sessions
                WHERE expires_at <= ? ORDER BY session_id""", (now,),
