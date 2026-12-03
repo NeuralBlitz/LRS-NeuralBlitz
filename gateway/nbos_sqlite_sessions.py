@@ -203,7 +203,10 @@ class SQLiteSessionStore:
         except (TypeError, ValueError) as exc:
             # A malformed database must never be reinterpreted as empty state.
             raise RuntimeError("Corrupt SQLite reference register state") from exc
-        return float(row[1]), int(row[2]), registers
+        if (type(row[1]) not in (int, float) or not math.isfinite(row[1])
+                or type(row[2]) is not int or row[2] < 0):
+            raise RuntimeError("Corrupt SQLite reference session metadata")
+        return float(row[1]), row[2], registers
 
     def _run_transaction(self, operation):
         with closing(self._connect()) as connection:
