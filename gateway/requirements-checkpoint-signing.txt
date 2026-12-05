@@ -3,5 +3,5 @@
 # Do not install in the main gateway unless offline checkpoint signing is needed.
 --only-binary=:all:
 cryptography==50.0.2
-cffi==2.0.0
+cffi==2.1.1
 pycparser==3.12
