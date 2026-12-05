@@ -45,6 +45,9 @@ class GatewayAuthMiddleware:
         scope_type = scope.get("type")
         if scope_type not in ("http", "websocket"):
             return await self.app(scope, receive, send)
+        if PRINCIPAL_SCOPE_KEY in scope:
+            scope = dict(scope)
+            scope.pop(PRINCIPAL_SCOPE_KEY)
         if (
             scope_type == "http"
             and scope.get("path") == "/"
@@ -127,14 +130,22 @@ class GatewayAuthMiddleware:
             owner = principal.service_id if principal is not None else None
             with self._admission.admit(owner) as admitted:
                 if not admitted:
+                    draining = self._admission.snapshot()["draining"]
                     response = JSONResponse(
-                        {"detail": "Gateway request capacity exceeded"},
-                        status_code=429,
+                        {"detail": "Gateway draining" if draining else "Gateway request capacity exceeded"},
+                        status_code=503 if draining else 429,
                         headers={"Cache-Control": "no-store", "Retry-After": "1"},
                     )
                     await response(scope, receive, send)
                     return
-                return await self._serve_http(scope, receive, send)
+                async def private_send(message):
+                    if message.get("type") == "http.response.start":
+                        headers = [(key, value) for key, value in message.get("headers", [])
+                                   if key.lower() != b"cache-control"]
+                        headers.append((b"cache-control", b"no-store"))
+                        message = {**message, "headers": headers}
+                    await send(message)
+                return await self._serve_http(scope, receive, private_send)
         return await self.app(scope, receive, send)
 
     async def _serve_http(self, scope, receive, send):
@@ -199,6 +210,9 @@ class GatewayAuthMiddleware:
                         rejection = (400, "Invalid HTTP request framing")
                         break
                     chunk = message.get("body", b"")
+                    if type(chunk) is not bytes or type(message.get("more_body", False)) is not bool:
+                        rejection = (400, "Invalid HTTP request framing")
+                        break
                     size = len(buffered) + len(chunk)
                     if size > MAX_GATEWAY_BODY_BYTES:
                         rejection = (413, "Gateway request body limit exceeded")
