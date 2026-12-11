@@ -111,6 +111,7 @@ def create_checkpoint(db_path: str, output: str) -> dict:
         try:
             with os.fdopen(fd, "wb") as stream:
                 fd = -1
+                os.fchmod(stream.fileno(), 0o600)
                 stream.write(raw)
                 stream.flush()
                 os.fsync(stream.fileno())
