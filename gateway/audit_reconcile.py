@@ -17,9 +17,14 @@ def reconcile(db):
     try:
         result = verify_audit(db)
         active = {}
+        importing = True
         for fingerprint, action, version in db.execute(
             "SELECT session_fingerprint, action, version FROM reference_audit ORDER BY seq"
         ):
+            if action != "import_existing":
+                importing = False
+            elif not importing or version < 0:
+                raise AuditIntegrityError("Invalid migration import boundary")
             if action in ("create", "import_existing"):
                 if fingerprint in active or (action == "create" and version != 0):
                     raise AuditIntegrityError("Invalid session creation history")
