@@ -88,7 +88,9 @@ export class NBOSClient {
         // A downloaded repository can carry .vscode/settings.json. Never
         // allow workspace configuration to redirect a stored bearer token.
         if (!origin || origin.workspaceValue !== undefined ||
-            origin.workspaceFolderValue !== undefined) {
+            origin.workspaceFolderValue !== undefined ||
+            origin.workspaceLanguageValue !== undefined ||
+            origin.workspaceFolderLanguageValue !== undefined) {
             throw new Error(
                 'Set neuralblitz.nbosEndpoint in User settings, not workspace settings'
             );
