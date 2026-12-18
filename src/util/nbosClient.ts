@@ -316,6 +316,7 @@ export class NBOSClient {
         const count = record.instruction_count;
         const steps = record.steps;
         if (record.ok !== true || record.completed !== true ||
+            (record.stopped !== undefined && record.stopped !== false) ||
             record.session_id !== lease.session_id ||
             record.version !== expectedVersion + 1 ||
             typeof count !== 'number' || !Number.isSafeInteger(count) ||
