@@ -200,7 +200,12 @@ export class NBOSClient {
                 // No plaintext VS Code settings are consulted for credentials.
                 // Auth is provisioned only through extension SecretStorage.
                 const token = await this.secrets?.get(NBOS_TOKEN_SECRET_KEY);
-                if (token) requestConfig.headers.Authorization = `Bearer ${token}`;
+                if (token) {
+                    if (typeof token !== 'string' || !/^[\x21-\x7e]+$/.test(token)) {
+                        throw new Error('Stored NBOS credential has invalid header syntax');
+                    }
+                    requestConfig.headers.Authorization = `Bearer ${token}`;
+                }
                 return requestConfig;
             },
             (error) => Promise.reject(error)
