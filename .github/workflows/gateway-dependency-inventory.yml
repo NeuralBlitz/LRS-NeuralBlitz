@@ -41,9 +41,10 @@ jobs:
           .inventory-venv/bin/python -m pip inspect > inventory/pip-inspect.json
           .inventory-venv/bin/python -m pip list --format=json > inventory/pip-list.json
           .inventory-venv/bin/python --version > inventory/python-version.txt
+          .inventory-venv/bin/python -m pip --version > inventory/pip-version.txt
           git rev-parse HEAD > inventory/revision.txt
           sha256sum gateway/requirements-pinned.txt gateway/requirements-checkpoint-signing.txt > inventory/requirements.sha256
-          (cd inventory && sha256sum pip-inspect.json pip-list.json python-version.txt revision.txt requirements.sha256 > SHA256SUMS)
+          (cd inventory && sha256sum pip-inspect.json pip-list.json python-version.txt pip-version.txt revision.txt requirements.sha256 > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: gateway-dependency-inventory
