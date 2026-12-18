@@ -25,6 +25,9 @@ def backup(database, output):
         raise ValueError("Owner-only source database required")
     if source.parent == destination.parent:
         raise ValueError("Backup must use a separate directory")
+    for suffix in ("-wal", "-shm", "-journal"):
+        if os.path.lexists(str(destination) + suffix):
+            raise ValueError("Backup destination sidecar already exists")
     fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
     os.close(fd)
     try:
