@@ -117,7 +117,7 @@ export class NeuralBlitzDebugSession extends DebugSession {
             throw new Error(result.error || 'NBOS did not confirm program execution');
         } catch (error) {
             this._nbosClient.disconnect();
-            this.sendErrorResponse(response, 1001, `Failed to launch: ${error}`);
+            this.sendErrorResponse(response, 1001, 'Failed to launch: backend response details withheld');
         }
     }
 
@@ -194,7 +194,7 @@ export class NeuralBlitzDebugSession extends DebugSession {
             };
             this.sendResponse(response);
         } catch (error) {
-            this.sendErrorResponse(response, 1002, `Stack trace unavailable: ${error}`);
+            this.sendErrorResponse(response, 1002, 'Stack trace unavailable: backend response details withheld');
         }
     }
 
@@ -243,7 +243,7 @@ export class NeuralBlitzDebugSession extends DebugSession {
                 });
             }
         } catch (error) {
-            this.sendErrorResponse(response, 1002, `Variables unavailable: ${error}`);
+            this.sendErrorResponse(response, 1002, 'Variables unavailable: backend response details withheld');
             return;
         }
 
@@ -263,7 +263,7 @@ export class NeuralBlitzDebugSession extends DebugSession {
             // An HTTP acknowledgement is not proof that a step completed.
             this.sendResponse(response);
         } catch (error) {
-            this.sendErrorResponse(response, 1002, `NBOS debugger operation failed: ${error}`);
+            this.sendErrorResponse(response, 1002, 'NBOS debugger operation failed: backend response details withheld');
         }
     }
 
@@ -324,7 +324,7 @@ export class NeuralBlitzDebugSession extends DebugSession {
             };
             this.sendResponse(response);
         } catch (error) {
-            this.sendErrorResponse(response, 1002, `Evaluation failed: ${error}`);
+            this.sendErrorResponse(response, 1002, 'Evaluation failed: backend response details withheld');
         }
     }
 

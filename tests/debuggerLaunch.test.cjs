@@ -124,7 +124,8 @@ test('rejected execution is not falsely acknowledged or terminated as success', 
   assert.equal(session.responses.length, 0);
   assert.equal(session.events.length, 0);
   assert.equal(session.errors.length, 1);
-  assert.match(session.errors[0].message, /denied/);
+  assert.match(session.errors[0].message, /details withheld/);
+  assert.ok(!session.errors[0].message.includes('denied'));
   assert.equal(client.disconnected, true);
 });
 
@@ -133,7 +134,8 @@ test('network execution failure rejects the launch and disconnects', async () =>
   await launch(session);
   assert.equal(session.responses.length, 0);
   assert.equal(session.events.length, 0);
-  assert.match(session.errors[0].message, /backend offline/);
+  assert.match(session.errors[0].message, /details withheld/);
+  assert.ok(!session.errors[0].message.includes('backend offline'));
   assert.equal(client.disconnected, true);
 });
 
@@ -151,5 +153,17 @@ test('contradictory result is rejected rather than interpreted as a success', as
   await launch(session);
   assert.equal(session.responses.length, 0);
   assert.equal(session.errors.length, 1);
-  assert.match(session.errors[0].message, /contradictory/);
+  assert.match(session.errors[0].message, /details withheld/);
+});
+
+test('debugger never echoes synthetic backend credentials in launch errors',async()=>{
+  const marker='TEST-PRIVATE-BEARER-DO-NOT-EMIT';
+  for(const options of [{bootError:marker},{executeError:marker},{execution:{completed:false,error:marker}}]){
+    const {session,client}=harness(options);
+    await launch(session);
+    assert.equal(session.responses.length,0);
+    assert.equal(session.errors.length,1);
+    assert.ok(!session.errors[0].message.includes(marker));
+    assert.equal(client.disconnected,true);
+  }
 });
