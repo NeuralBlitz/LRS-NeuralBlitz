@@ -153,3 +153,14 @@ test('contradictory result is rejected rather than interpreted as a success', as
   assert.equal(session.errors.length, 1);
   assert.match(session.errors[0].message, /contradictory/);
 });
+
+test('invalid stopped lines never produce launch acknowledgement or stop events',async()=>{
+  for(const line of [undefined,0,-1,1.5,NaN,Infinity]){
+    const {session,client}=harness({execution:{completed:false,stopped:true,line}});
+    await launch(session);
+    assert.equal(session.responses.length,0);
+    assert.equal(session.errors.length,1);
+    assert.equal(session.events.length,0);
+    assert.equal(client.disconnected,true);
+  }
+});
