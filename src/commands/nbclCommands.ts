@@ -163,6 +163,7 @@ export class NBCLCommands {
             ['Yes', 'No'],
             { placeHolder: 'Enable full tracing?' }
         );
+        if (trace === undefined) return;
 
         try {
             this.outputChannel.appendLine(`Booting NeuralBlitz in ${mode} mode...`);

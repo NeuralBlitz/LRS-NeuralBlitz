@@ -412,4 +412,13 @@ test('invalid bearer syntax preserves the previously stored credential',async()=
     assert.equal(await h.context.secrets.get('nbos.authToken'),'previous-value');
   }
   assert.equal(h.warnings.length,5);
+test('cancelling trace choice never starts backend boot',async()=>{
+  const h=createHarness();
+  let picks=0,boots=0;
+  h.vscode.window.showQuickPick=async()=>++picks===1?'Sentio':undefined;
+  const commands=new h.cmdModule.NBCLCommands({boot:async()=>{boots++;}},{},h.context.secrets);
+  commands.register(h.context);
+  await h.registeredCommands.get('neuralblitz.boot')();
+  assert.equal(picks,2);
+  assert.equal(boots,0);
 });
