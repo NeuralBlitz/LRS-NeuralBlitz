@@ -416,4 +416,13 @@ test('boot and inspection errors never expose backend credential text',async()=>
   }
   assert.equal(notices.length,3);
   assert.ok(notices.every(value=>value.includes('details withheld')&&!value.includes(marker)));
+test('cancelling trace choice never starts backend boot',async()=>{
+  const h=createHarness();
+  let picks=0,boots=0;
+  h.vscode.window.showQuickPick=async()=>++picks===1?'Sentio':undefined;
+  const commands=new h.cmdModule.NBCLCommands({boot:async()=>{boots++;}},{},h.context.secrets);
+  commands.register(h.context);
+  await h.registeredCommands.get('neuralblitz.boot')();
+  assert.equal(picks,2);
+  assert.equal(boots,0);
 });
