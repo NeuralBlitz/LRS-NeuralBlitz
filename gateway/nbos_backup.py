@@ -7,6 +7,7 @@ import sqlite3
 import stat
 from urllib.parse import quote
 
+from gateway.audit_reconcile import reconcile
 from gateway.nbos_sqlite_audit import AuditIntegrityError, verify_audit
 
 
@@ -40,6 +41,7 @@ def backup(database, output):
                 if dst.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                     raise AuditIntegrityError("Backup structural check failed")
                 summary = verify_audit(dst)
+                reconcile(dst)
         with destination.open("rb") as stream:
             os.fsync(stream.fileno())
         parent = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
