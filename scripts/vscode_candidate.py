@@ -67,6 +67,10 @@ def verify_candidate(vsix: Path) -> None:
         raise ValueError("VSIX candidate missing")
     with zipfile.ZipFile(vsix) as archive:
         names = set(archive.namelist())
+        entries = archive.infolist()
+        if (len(entries) > 200 or any(entry.file_size > 64 * 1024 * 1024 for entry in entries)
+                or sum(entry.file_size for entry in entries) > 128 * 1024 * 1024):
+            raise ValueError("VSIX expanded size budget exceeded")
         if archive.testzip() is not None:
             raise ValueError("VSIX contains a corrupt archive entry")
 
