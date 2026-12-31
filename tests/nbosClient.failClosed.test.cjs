@@ -45,6 +45,7 @@ function createHarness({
     delete: async (key) => { savedSecrets.delete(key); },
   };
   let requestInterceptor;
+  let transportOptions;
   const client = {
     post: async (endpoint, body, config) => {
       requests.push({ method: 'POST', endpoint, body, config });
@@ -92,7 +93,7 @@ function createHarness({
     exports,
     require: (name) => {
       if (name === 'vscode') return vscode;
-      if (name === 'axios') return { __esModule: true, default: { create: () => client } };
+      if (name === 'axios') return { __esModule: true, default: { create: options => { transportOptions = options; return client; } } };
       throw new Error('Unexpected import: ' + name);
     },
     console,
@@ -101,7 +102,7 @@ function createHarness({
   }, { filename: 'nbosClient.compiled.cjs' });
   return {
     client: new exports.NBOSClient(secrets),
-    requests, secrets,
+    requests, secrets, transportOptions,
     tokenKey: exports.NBOS_TOKEN_SECRET_KEY,
     interceptRequest: async (config) => requestInterceptor(config),
   };
@@ -758,6 +759,11 @@ test('session execution rejects false completion and mismatched versions', async
   }
 });
 
+test('NBOS transport has explicit request and response bounds', () => {
+  const h = createHarness();
+  assert.equal(h.transportOptions.maxContentLength, 1048576);
+  assert.equal(h.transportOptions.maxBodyLength, 1048576);
+  assert.equal(h.transportOptions.maxRedirects, 0);
 test('language-scoped workspace endpoint overrides are refused before network I/O', async () => {
   for (const endpointScope of ['language-workspace', 'language-folder']) {
     const h = createHarness({endpointScope});
