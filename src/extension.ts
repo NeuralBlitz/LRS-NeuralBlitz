@@ -84,13 +84,13 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Register file system watchers for NBCL files
     const nbclWatcher = vscode.workspace.createFileSystemWatcher('**/*.nbcl');
-    nbclWatcher.onDidChange((uri) => {
+    const watcherChange = nbclWatcher.onDidChange((uri) => {
         diagnosticProvider.validateDocument(uri);
     });
-    nbclWatcher.onDidCreate((uri) => {
+    const watcherCreate = nbclWatcher.onDidCreate((uri) => {
         diagnosticProvider.validateDocument(uri);
     });
-    context.subscriptions.push(nbclWatcher);
+    context.subscriptions.push(nbclWatcher, watcherChange, watcherCreate);
 
     // Show welcome message
     vscode.window.showInformationMessage(
