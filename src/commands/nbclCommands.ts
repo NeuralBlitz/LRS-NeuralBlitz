@@ -178,7 +178,7 @@ export class NBCLCommands {
             vscode.window.showInformationMessage('NeuralBlitz booted successfully');
         } catch (error) {
             this.statusBarItem.text = '$(symbol-interface) NBOS: Disconnected';
-            vscode.window.showErrorMessage(`Boot failed: ${error}`);
+            vscode.window.showErrorMessage('Boot failed: backend response details withheld');
         }
     }
 
@@ -257,7 +257,7 @@ export class NBCLCommands {
 
             panel.webview.html = this.getStatusHtml(status);
         } catch (error) {
-            vscode.window.showErrorMessage(`Failed to get status: ${error}`);
+            vscode.window.showErrorMessage('Failed to get status: backend response details withheld');
         }
     }
 
@@ -281,7 +281,7 @@ export class NBCLCommands {
 
             panel.webview.html = this.getIntrospectHtml(result);
         } catch (error) {
-            vscode.window.showErrorMessage(`Introspection failed: ${error}`);
+            vscode.window.showErrorMessage('Introspection failed: backend response details withheld');
         }
     }
 
