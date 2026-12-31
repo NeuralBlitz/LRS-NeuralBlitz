@@ -81,6 +81,8 @@ function createHarness({
               globalValue: endpointScope === 'user' ? endpoint : undefined,
               workspaceValue: endpointScope === 'workspace' ? endpoint : undefined,
               workspaceFolderValue: endpointScope === 'folder' ? endpoint : undefined,
+              workspaceLanguageValue: endpointScope === 'language-workspace' ? endpoint : undefined,
+              workspaceFolderLanguageValue: endpointScope === 'language-folder' ? endpoint : undefined,
             }
           : undefined,
       }),
@@ -762,4 +764,10 @@ test('NBOS transport has explicit request and response bounds', () => {
   assert.equal(h.transportOptions.maxContentLength, 1048576);
   assert.equal(h.transportOptions.maxBodyLength, 1048576);
   assert.equal(h.transportOptions.maxRedirects, 0);
+test('language-scoped workspace endpoint overrides are refused before network I/O', async () => {
+  for (const endpointScope of ['language-workspace', 'language-folder']) {
+    const h = createHarness({endpointScope});
+    await assert.rejects(h.client.getStatus(), /User settings/);
+    assert.equal(h.requests.length, 0);
+  }
 });

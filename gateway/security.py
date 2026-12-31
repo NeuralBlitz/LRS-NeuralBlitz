@@ -48,6 +48,7 @@ class GatewayAuthMiddleware:
         if (
             scope_type == "http"
             and scope.get("path") == "/"
+            and not scope.get("root_path")
             and scope.get("method") == "GET"
         ):
             return await self.app(scope, receive, send)

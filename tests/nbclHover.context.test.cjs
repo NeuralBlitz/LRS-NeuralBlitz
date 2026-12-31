@@ -1,0 +1,20 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const test=require('node:test');
+const vm=require('node:vm');
+const ts=require('typescript');
+const compiled=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/providers/nbclHoverProvider.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},reportDiagnostics:true});
+assert.equal((compiled.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
+const exportsObject={};
+const vscode={MarkdownString:class{constructor(){this.value='';}appendCodeblock(s){this.value+=s;}appendMarkdown(s){this.value+=s;}},Hover:class{constructor(contents){this.contents=contents;}}};
+vm.runInNewContext(compiled.outputText,{exports:exportsObject,require(name){if(name==='vscode')return vscode;throw Error('Unexpected import '+name);}});
+test('hover recognizes dotted commands, Charter clauses and suppresses comments',async()=>{
+const provider=new exportsObject.NBCLHoverProvider({getCK:async()=>undefined});
+const hover=(word,line,cancelled=false)=>provider.provideHover({getWordRangeAtPosition:(_,regex)=>regex.test(word)&&word.match(regex)[0]===word?{}:undefined,getText:()=>word,lineAt:()=>({text:line})},{},{isCancellationRequested:cancelled});
+assert.match((await hover('/charter.shade','/charter.shade')).contents.value,/EthicShadePolicy/);
+assert.match((await hover('ϕ1','/boot ϕ1')).contents.value,/Flourishing Objective/);
+assert.equal(await hover('/status','# /status'),undefined);
+assert.equal(await hover('/status','/status',true),undefined);
+});

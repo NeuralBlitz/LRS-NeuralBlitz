@@ -2,7 +2,7 @@
 import os
 
 from gateway.service_identity import REGISTRY_ENV, parse_registry
-from gateway.nbos_startup_integrity import verify_startup_integrity
+from gateway.nbos_startup_integrity import SQLITE_PATH, verify_startup_integrity
 
 
 def check(env):
@@ -17,6 +17,8 @@ def check(env):
         if not 32 <= len(token) <= 512 or not token.isascii() or not all(33 <= ord(c) <= 126 for c in token):
             raise ValueError("Invalid legacy token")
         mode = "legacy"
+    if SQLITE_PATH in env and not os.path.isabs(env[SQLITE_PATH]):
+        raise ValueError("Invalid reference SQLite path")
     return {"auth_mode": mode, "startup_checkpoint_verified": verify_startup_integrity(env)}
 
 

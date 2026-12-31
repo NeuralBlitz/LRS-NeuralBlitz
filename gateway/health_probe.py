@@ -23,7 +23,16 @@ def probe(port, target, token, *, timeout=3.0):
         data = response.read(MAX_RESPONSE + 1)
         if len(data) > MAX_RESPONSE:
             return False
-        result = json.loads(data)
+        def unique(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("Duplicate health response property")
+                result[key] = value
+            return result
+        def invalid_constant(value):
+            raise ValueError("Nonfinite health response value")
+        result = json.loads(data, object_pairs_hook=unique, parse_constant=invalid_constant)
         return type(result) is dict and bool(result)
     finally:
         connection.close()

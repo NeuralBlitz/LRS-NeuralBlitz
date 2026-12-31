@@ -31,15 +31,21 @@ def stage_extension(destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for name in ASSET_DIRS:
         source = ROOT / name
+        if source.is_symlink() or any(item.is_symlink() for item in source.rglob("*")):
+            raise ValueError("Symbolic link in extension assets")
         if not source.is_dir():
             raise ValueError(f"Missing extension asset directory: {name}")
         shutil.copytree(source, destination / name)
     for name in ASSET_FILES:
         source = ROOT / name
+        if source.is_symlink():
+            raise ValueError("Symbolic link in extension assets")
         if not source.is_file():
             raise ValueError(f"Missing extension asset: {name}")
         shutil.copy2(source, destination / name)
     readme = ROOT / "docs" / "vscode-candidate-readme.md"
+    if readme.is_symlink():
+        raise ValueError("Symbolic link in extension assets")
     if not readme.is_file():
         raise ValueError("Missing curated VSIX README")
     shutil.copy2(readme, destination / "README.md")
@@ -83,6 +89,9 @@ def verify_candidate(vsix: Path) -> None:
             raise ValueError(f"Candidate is missing essential files: {sorted(missing)}")
 
         for item in names:
+            parts = item.rstrip("/").split("/")
+            if (not item or "\\" in item or any(part in ("", ".", "..") or ":" in part for part in parts)):
+                raise ValueError("Unsafe VSIX member path")
             if item.endswith("/"):
                 continue
             if not item.startswith("extension/"):
