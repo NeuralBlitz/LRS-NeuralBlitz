@@ -8,6 +8,7 @@ offers debugger operations. Discovery advertises only tested methods.
 
 import os
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from gateway.security import GatewayAuthMiddleware
 from gateway.service_identity import PRINCIPAL_SCOPE_KEY
@@ -24,6 +25,12 @@ app = FastAPI(
     version="0.1.0",
 )
 app.add_middleware(GatewayAuthMiddleware)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_failure(request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, headers={"Cache-Control": "no-store"},
+                        content={"ok": False, "error": {"code": "invalid_request"}})
 
 # SQLite is strictly opt-in through an absolute, owner-only local path.
 # An invalid configuration prevents application startup; it never silently
