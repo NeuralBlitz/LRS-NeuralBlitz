@@ -62,7 +62,9 @@ jobs:
       - name: Validate package content and write checksum
         run: |
           python scripts/vscode_candidate.py verify dist/*.vsix
-          (cd dist && sha256sum *.vsix > SHA256SUMS.txt)
+          git rev-parse HEAD > dist/revision.txt
+          { bun --version; node --version; } > dist/toolchain.txt
+          (cd dist && sha256sum *.vsix revision.txt toolchain.txt > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
 
       - name: Retain candidate as a CI artifact (do not publish)
         uses: actions/upload-artifact@v4
@@ -71,5 +73,7 @@ jobs:
           path: |
             dist/*.vsix
             dist/SHA256SUMS.txt
+            dist/revision.txt
+            dist/toolchain.txt
           retention-days: 14
           if-no-files-found: error
