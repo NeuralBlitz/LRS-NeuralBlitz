@@ -80,6 +80,8 @@ function createHarness({
               globalValue: endpointScope === 'user' ? endpoint : undefined,
               workspaceValue: endpointScope === 'workspace' ? endpoint : undefined,
               workspaceFolderValue: endpointScope === 'folder' ? endpoint : undefined,
+              workspaceLanguageValue: endpointScope === 'language-workspace' ? endpoint : undefined,
+              workspaceFolderLanguageValue: endpointScope === 'language-folder' ? endpoint : undefined,
             }
           : undefined,
       }),
@@ -765,5 +767,10 @@ test('session execution rejects contradictory stopped evidence', async () => {
     }})});
     await assert.rejects(h.client.executeReferenceSession(lease,'/status',0),
       /Malformed NBOS session completion evidence/);
+test('language-scoped workspace endpoint overrides are refused before network I/O', async () => {
+  for (const endpointScope of ['language-workspace', 'language-folder']) {
+    const h = createHarness({endpointScope});
+    await assert.rejects(h.client.getStatus(), /User settings/);
+    assert.equal(h.requests.length, 0);
   }
 });

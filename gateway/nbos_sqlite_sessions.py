@@ -160,6 +160,8 @@ class SQLiteSessionStore:
 
     @staticmethod
     def _prune(connection: sqlite3.Connection, now: float) -> None:
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise RuntimeError("Invalid SQLite reference session clock")
         expired = connection.execute(
             """SELECT session_id, version FROM reference_sessions
                WHERE expires_at <= ? ORDER BY session_id""", (now,),
@@ -189,9 +191,11 @@ class SQLiteSessionStore:
                FROM reference_sessions WHERE session_id = ?""",
             (identifier,),
         ).fetchone()
-        if row is None or row[4] != owner or not hmac.compare_digest(
-            hashlib.sha256(secret.encode("ascii")).digest(), row[0]
-        ):
+        if row is None or row[4] != owner:
+            raise SessionFault(404, "session_unavailable")
+        if type(row[0]) is not bytes or len(row[0]) != 32:
+            raise RuntimeError("Corrupt SQLite reference credential digest")
+        if not hmac.compare_digest(hashlib.sha256(secret.encode("ascii")).digest(), row[0]):
             raise SessionFault(404, "session_unavailable")
         try:
             registers = json.loads(row[3])

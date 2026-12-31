@@ -115,6 +115,7 @@ export class NBCLCompletionProvider implements vscode.CompletionItemProvider {
         token: vscode.CancellationToken,
         context: vscode.CompletionContext
     ): vscode.CompletionItem[] {
+        if (token.isCancellationRequested) return [];
         const lineText = document.lineAt(position).text.substring(0, position.character);
         const items: vscode.CompletionItem[] = [];
 
@@ -124,7 +125,7 @@ export class NBCLCompletionProvider implements vscode.CompletionItemProvider {
         }
 
         // Partial command completion
-        if (lineText.match(/^\s*\/\w*$/)) {
+        if (lineText.match(/^\s*\/[\w.]*$/)) {
             const partial = lineText.trim();
             return Array.from(this.commands.values()).filter(cmd => 
                 cmd.label.toString().startsWith(partial)
@@ -132,7 +133,7 @@ export class NBCLCompletionProvider implements vscode.CompletionItemProvider {
         }
 
         // Parameter completion after command
-        const commandMatch = lineText.match(/^\s*(\/\w+)/);
+        const commandMatch = lineText.match(/^\s*(\/\w+(?:\.\w+)*)(?:\s|$)/);
         if (commandMatch) {
             const command = commandMatch[1];
             const params = this.parameters.get(command);
@@ -147,7 +148,7 @@ export class NBCLCompletionProvider implements vscode.CompletionItemProvider {
         }
 
         // Mode values
-        if (lineText.match(/--mode=/)) {
+        if (lineText.match(/^\s*\/boot(?:\s.*)?\s--mode=[A-Za-z]*$/)) {
             const sentio = new vscode.CompletionItem('Sentio', vscode.CompletionItemKind.EnumMember);
             sentio.detail = 'Deliberative, ethics-first mode';
             const dynamo = new vscode.CompletionItem('Dynamo', vscode.CompletionItemKind.EnumMember);
