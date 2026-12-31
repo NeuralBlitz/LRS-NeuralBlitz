@@ -412,4 +412,13 @@ test('file watcher and its event listeners are owned by extension lifecycle',()=
     if(kind==='watcher')assert.ok(h.context.subscriptions.some(item=>item.kind===kind));
     else assert.ok(h.context.subscriptions.includes(resource));
   }
+test('cancelling trace choice never starts backend boot',async()=>{
+  const h=createHarness();
+  let picks=0,boots=0;
+  h.vscode.window.showQuickPick=async()=>++picks===1?'Sentio':undefined;
+  const commands=new h.cmdModule.NBCLCommands({boot:async()=>{boots++;}},{},h.context.secrets);
+  commands.register(h.context);
+  await h.registeredCommands.get('neuralblitz.boot')();
+  assert.equal(picks,2);
+  assert.equal(boots,0);
 });
