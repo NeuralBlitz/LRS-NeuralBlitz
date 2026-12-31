@@ -122,7 +122,12 @@ def parse_program(
     """
     if not isinstance(source, str) or not source or len(source) > MAX_SOURCE_CHARS:
         raise SubsetSyntaxError("Source must be nonempty text of at most 4096 characters")
-    lines = source.splitlines()
+    source = source.replace("\r\n", "\n")
+    if any(char in source for char in "\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"):
+        raise SubsetSyntaxError("Unsupported source line separator")
+    lines = source.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
     if len(lines) > MAX_SOURCE_LINES:
         raise SubsetSyntaxError("Source contains too many lines")
     statements = []

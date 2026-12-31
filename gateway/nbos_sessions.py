@@ -58,6 +58,8 @@ class SessionStore:
         self._sessions: dict[str, _Session] = {}
 
     def _prune(self, now: float) -> None:
+        if type(now) not in (int, float) or not math.isfinite(now):
+            raise RuntimeError("Invalid reference session clock")
         for key, entry in list(self._sessions.items()):
             if now >= entry.deadline:
                 del self._sessions[key]
