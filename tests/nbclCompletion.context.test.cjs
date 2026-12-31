@@ -1,0 +1,22 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const test=require('node:test');
+const vm=require('node:vm');
+const ts=require('typescript');
+const code=fs.readFileSync(path.join(__dirname,'../src/providers/nbclCompletionProvider.ts'),'utf8');
+const compiled=ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},reportDiagnostics:true});
+assert.equal((compiled.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
+const exportsObject={};
+const vscode={CompletionItem:class{constructor(label,kind){this.label=label;this.kind=kind;}},CompletionItemKind:{Keyword:1,Property:2,EnumMember:3},SnippetString:class{constructor(value){this.value=value;}},MarkdownString:class{constructor(value){this.value=value;}}};
+vm.runInNewContext(compiled.outputText,{exports:exportsObject,require(name){if(name==='vscode')return vscode;throw Error('Unexpected import '+name);}});
+test('completion handles dotted prefixes and only active boot mode values',()=>{
+const provider=new exportsObject.NBCLCompletionProvider();
+const complete=(text,cancelled=false)=>provider.provideCompletionItems({lineAt:()=>({text})},{character:text.length},{isCancellationRequested:cancelled},{});
+assert.ok(complete('/charter.').some(x=>x.label==='/charter.shade'));
+assert.ok(complete('/boot --mode=Sen').some(x=>x.label==='Sentio'));
+assert.ok(!complete('/boot --mode=Sentio --').some(x=>x.label==='Sentio'));
+assert.ok(!complete('/status --mode=').some(x=>x.label==='Sentio'));
+assert.equal(complete('/',true).length,0);
+});
