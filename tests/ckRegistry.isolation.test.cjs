@@ -1,0 +1,26 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const test=require('node:test');
+const vm=require('node:vm');
+const ts=require('typescript');
+const compiled=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/util/ckRegistry.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},reportDiagnostics:true});
+assert.equal((compiled.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
+const exportsObject={};
+const vscode={};
+vm.runInNewContext(compiled.outputText,{exports:exportsObject,require(name){if(name==='vscode')return vscode;throw Error('Unexpected import '+name);}});
+test('registry isolates input and returned nested metadata',async()=>{
+const registry=new exportsObject.CKRegistry();
+const fixture={name:'TestCK',family:'Fixture',version:'1',intent:'fixture',inputs:{x:'number'},outputs:{y:'number'},riskFactors:['risk'],veritasInvariants:['invariant'],governance:{rcf:true,cect:true,veritasWatch:true,judexQuorum:true}};
+registry.registerCK(fixture);
+fixture.name='changed'; fixture.inputs.x='changed'; fixture.governance.judexQuorum=false;
+const first=await registry.getCK('Fixture','TestCK');
+assert.equal(first.inputs.x,'number');assert.equal(first.governance.judexQuorum,true);
+first.riskFactors.push('injected');first.governance.rcf=false;
+const second=(await registry.getCKsInFamily('Fixture'))[0];
+assert.equal(second.riskFactors.length,1);assert.equal(second.governance.rcf,true);
+second.outputs.y='changed';
+const found=(await registry.search('TestCK'))[0];
+assert.equal(found.outputs.y,'number');
+});
